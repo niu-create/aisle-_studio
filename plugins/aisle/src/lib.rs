@@ -828,6 +828,12 @@ script_mod! {
             previous_change := mod.widgets.ux.ToolButton{text:"Previous revision"}
             current_change := mod.widgets.ux.ToolButton{text:"Current revision"}
         }
+        skill_bar := Bar{visible:false
+            generate_skill := mod.widgets.ux.PrimaryButton{text:"Generate Skill"}
+            skill_batch := mod.widgets.ux.ToolButton{text:"Include similar runs"}
+            open_skill := mod.widgets.ux.ToolButton{visible:false text:"Open Skill folder"}
+            skill_note := Body{width:Fill max_lines:2}
+        }
         trial_bar := Bar{trial_selector := AisleChoice{width:200} previous := mod.widgets.ux.ToolButton{text:"Previous run"} next := mod.widgets.ux.ToolButton{text:"Next run"}
             diagnose_ev := mod.widgets.ux.ToolButton{text:"✦ Diagnose & Fix"
                 draw_bg +:{promote:instance(0.0) pixel:fn(){
@@ -1610,6 +1616,9 @@ impl PluginPanel for Panel {
             (ids!(next), Action::Next),
             (ids!(folder), Action::Open),
             (ids!(export), Action::Export),
+            (ids!(generate_skill), Action::GenerateSkill),
+            (ids!(skill_batch), Action::ToggleSkillBatch),
+            (ids!(open_skill), Action::OpenSkill),
         ] {
             if self.root.button(cx, id).clicked(actions) {
                 b.dispatch(Intent::Aisle(act));

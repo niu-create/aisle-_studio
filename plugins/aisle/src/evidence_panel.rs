@@ -114,6 +114,40 @@ impl Panel {
         );
         let trial = !decision && !w.show_evaluation && !w.show_device;
         self.root.widget(cx, ids!(summary)).set_visible(cx, trial);
+        self.root.widget(cx, ids!(skill_bar)).set_visible(cx, trial && w.can_generate_skill());
+        if trial && w.can_generate_skill() {
+            use dorobot_studio_core::i18n::{language, Language};
+            let zh = language() == Language::Chinese;
+            let generate = self.root.button(cx, ids!(generate_skill));
+            generate.set_enabled(cx, !w.busy());
+            generate.set_text(cx, if zh { "生成 Skill" } else { "Generate Skill" });
+            let batch = self.root.button(cx, ids!(skill_batch));
+            batch.set_enabled(cx, !w.busy());
+            batch.set_text(cx, match (zh, w.skill_batch) {
+                (true, true) => "☑ 合并同类成功记录",
+                (true, false) => "☐ 合并同类成功记录",
+                (false, true) => "☑ Include matching runs",
+                (false, false) => "☐ Include matching runs",
+            });
+            self.root.widget(cx, ids!(open_skill)).set_visible(cx, w.skill_package.is_some());
+            self.root.button(cx, ids!(open_skill)).set_text(cx, if zh { "打开 Skill 目录" } else { "Open Skill folder" });
+            let note = if w.generating_skill() {
+                if zh { "正在校验抓取记录并打包…".into() } else { "Checking grasp records…".into() }
+            } else if let Some(error) = &w.error {
+                error.clone()
+            } else if let Some((_, count, skipped)) = &w.skill_package {
+                if zh { format!("已生成 ZIP · {count} 条示范 · 跳过 {skipped} 条异常记录") }
+                else { format!("ZIP ready · {count} examples · {skipped} invalid skipped") }
+            } else if w.skill_batch {
+                if zh { "合并本机历史中同一侧手臂、任务和物品规格的示范".into() }
+                else { "Combine local runs matching arm, task and object size".into() }
+            } else if zh {
+                "用当前运行生成可查询的仿真抓取参考包".into()
+            } else {
+                "Export this simulation as a grasp reference Skill".into()
+            };
+            self.label(cx, ids!(skill_note), &note);
+        }
         self.root
             .widget(cx, ids!(prepare_evidence))
             .set_visible(cx, trial && w.selected.is_none());

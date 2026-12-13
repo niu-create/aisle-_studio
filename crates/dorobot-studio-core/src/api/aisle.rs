@@ -359,6 +359,9 @@ pub enum Action {
     SelectTrial(usize),
     Open,
     Export,
+    GenerateSkill,
+    ToggleSkillBatch,
+    OpenSkill,
     ExportChange(RevisionSide),
     InspectDecision,
     ReviewController,
@@ -785,6 +788,7 @@ impl Job {
         match self.op {
             "fleet" => "fleet.json",
             "export" => "export.json",
+            "skill" => "skill.json",
             "room" | "room-draft" | "room-apply" => "room-ref.json",
             "evaluate" => "evaluation.json",
             "device-preflight" => "preflight.json",
@@ -886,6 +890,8 @@ pub struct Workbench {
     pub evidence: Value,
     pub progress: Value,
     pub selected: Option<PathBuf>,
+    pub skill_batch: bool,
+    pub skill_package: Option<(PathBuf, usize, usize)>,
     pub history: Vec<PathBuf>,
     pub prepared: Option<PathBuf>,
     prepared_sha256: Option<String>,
@@ -970,6 +976,8 @@ impl Workbench {
             evidence: Value::Null,
             progress: Value::Null,
             selected: None,
+            skill_batch: false,
+            skill_package: None,
             history: Vec::new(),
             prepared: None,
             prepared_sha256: None,
@@ -1435,6 +1443,8 @@ impl Workbench {
     }
 
     fn select_run(&mut self, path: PathBuf) {
+        self.skill_batch = false;
+        self.skill_package = None;
         self.decision = None;
         self.dataset = self.dataset_for(&path);
         self.evidence = Self::receipt(&path);
@@ -1860,6 +1870,54 @@ impl Workbench {
         }
     }
     /// Independent fixed-workcell recipe; the currently bound room and controller are preserved.
+    pub fn can_generate_skill(&self) -> bool {
+        self.selected.is_some() && self.evidence["task_success"] == true
+            && matches!(self.evidence["kind"].as_str(), Some(
+                "nano-right-fixed-transfer" | "nano-left-scene-transfer" |
+                "nano-right-scene-transfer" | "nano-room-mobile-pick" | "nano-room-stationary-pick"
+            ))
+    }
+
+    pub fn generating_skill(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| job.op == "skill")
+    }
+
+    fn generate_skill(&mut self) -> io::Result<()> {
+        if !self.can_generate_skill() {
+            return Err(io::Error::other("Select a successful Nano grasp trial"));
+        }
+        let trial = self.selected.as_ref().unwrap();
+        let studio = crate::runtime::root();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let dir = self.root.join(format!("{now}-Nano-skill"));
+        let state = self.root.parent().unwrap_or(&self.root);
+        let output = if state.ends_with(".state") {
+            state.parent().unwrap_or(state)
+        } else {
+            state
+        }.join("Skill-exports").join(now.to_string());
+        let mut cmd = python_command(&studio)?;
+        cmd.arg(studio.join("tools/aisle_workbench/export_grasp_skill.py"))
+            .arg("--trial").arg(trial).arg("--job").arg(&dir).arg("--out").arg(output);
+        if self.skill_batch {
+            cmd.arg("--batch");
+        }
+        fs::create_dir(&dir)?;
+        let log = fs::File::create(dir.join("worker.log"))?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let child = cmd.stdout(log.try_clone()?).stderr(log).spawn()?;
+        self.skill_package = None;
+        self.job = Some(Job {
+            runner: JobRunner::Subprocess(child), dir, op: "skill", last: Instant::now(),
+        });
+        self.status = "Generating Nano Skill…".into();
+        Ok(())
+    }
+
     fn grasp(&mut self, use_scene: bool, arm: &str) -> io::Result<()> {
         if self.busy() { return Err(io::Error::other("Another simulation is running")); }
         if self.robot != Robot::Nano {
@@ -2377,6 +2435,12 @@ impl Workbench {
                 }
             }
             Action::Export => self.launch("export", Planner::Reference, None),
+            Action::GenerateSkill => self.generate_skill(),
+            Action::ToggleSkillBatch => {
+                self.skill_batch = !self.skill_batch;
+                self.skill_package = None;
+                Ok(())
+            }
             Action::ToggleObservationClock => {
                 self.observation_clock = match self.observation_clock {
                     ObservationClock::Simulation => ObservationClock::Wall,
@@ -2452,14 +2516,18 @@ impl Workbench {
                 }
                 Ok(())
             }
-            Action::Open | Action::OpenPreflight => {
-                let folder = if matches!(action, Action::OpenPreflight) {
-                    self.preflight_dir()
+            Action::Open | Action::OpenPreflight | Action::OpenSkill => {
+                let folder = if matches!(action, Action::OpenSkill) {
+                    self.skill_package.as_ref().and_then(|(path, _, _)| path.parent())
+                } else if matches!(action, Action::OpenPreflight) {
+                    self.preflight_dir().map(|path| path.as_path())
                 } else {
-                    self.selected.as_ref()
+                    self.selected.as_deref()
                 };
                 if let Some(p) = folder {
-                    Command::new(if cfg!(target_os = "macos") {
+                    Command::new(if cfg!(windows) {
+                        "explorer.exe"
+                    } else if cfg!(target_os = "macos") {
                         "open"
                     } else {
                         "xdg-open"
@@ -2624,6 +2692,20 @@ impl Workbench {
         }
         let artifact = job.artifact();
         if success && job.dir.join(artifact).is_file() {
+            if job.op == "skill" {
+                let receipt = read(&job.dir, artifact).unwrap_or_default();
+                let archive = PathBuf::from(receipt["archive"].as_str().unwrap_or_default());
+                let count = receipt["count"].as_u64().unwrap_or_default() as usize;
+                let skipped = receipt["skipped"].as_u64().unwrap_or_default() as usize;
+                if count == 0 || !archive.is_file() {
+                    self.error = Some("Missing Skill archive".into());
+                    self.status = self.error.clone().unwrap();
+                } else {
+                    self.status = format!("Skill ZIP · {count} · {}", archive.display());
+                    self.skill_package = Some((archive, count, skipped));
+                }
+                return;
+            }
             if job.op == "compare-controller" {
                 self.controller_diff = read(&job.dir, artifact).filter(|report| {
                     report["robot"] == self.robot.name()
