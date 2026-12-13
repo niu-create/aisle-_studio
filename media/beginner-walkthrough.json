@@ -1,0 +1,85 @@
+{
+  "app": "AISLE Studio",
+  "backend": "offscreen",
+  "capture": "Makepad offscreen Metal window grab",
+  "output": "/Users/yuechen/home/aisle-studio/media/beginner-walkthrough.mp4",
+  "thumbnail": "/Users/yuechen/home/aisle-studio/media/beginner-walkthrough.jpg",
+  "photos": [
+    "walkthrough-room.jpg",
+    "survey-fixture.jpg",
+    "survey-detail.jpg"
+  ],
+  "saved_assets": [
+    "assets/asset-2UJvkH/1.json",
+    "assets/asset-8M4pLN/1.json",
+    "assets/asset-8M4pLN/2.json",
+    "assets/import-7c3879c98172d73a627015b2abfc0258aa230706d772a99bc72fdf356f89c674/1.json",
+    "assets/import-a377a92df9fc3dc02038322b3732e521362d9516a253a220eb2d1cd2055e67cf/1.json",
+    "assets/import-dc0c76a750f255f1346430a69f7034bf7d71c1d9aa84f8f0e02c736f58aa0394/1.json",
+    "assets/import-e19354071f010ac587b6d64edaad0088397aea9ef42452debe4f41b132e2eee6/1.json"
+  ],
+  "saved_scenes": [
+    "scenes/scene-3lp3IF/1.json",
+    "scenes/scene-3lp3IF/2.json"
+  ],
+  "simulation_outcome": {
+    "task_success": true,
+    "physics_ticks": 6988,
+    "wheel_supported_ticks": 6988,
+    "bound_task_sha256": "4ad6d3e25bdbcaa1655987b90ff851ba971c0bc77cd942ee8b0b211e43c17d81"
+  },
+  "video": {
+    "width": 1280,
+    "height": 852,
+    "window_width": 1280,
+    "window_height": 800,
+    "fps": 24,
+    "captured_grabs": 380,
+    "encoded_frames": 2781,
+    "video_seconds": 115.88,
+    "chapters": [
+      {
+        "time_s": 0.0,
+        "step": "STEP 1 / 7",
+        "title": "Robot Setup",
+        "subtitle": "Choose Adora Nano and review its 3D URDF model, joint limits, and onboard cameras"
+      },
+      {
+        "time_s": 6.7,
+        "step": "STEP 2 / 7",
+        "title": "Build Room from Photo",
+        "subtitle": "Drop a real room photo onto the 3D canvas to reconstruct metric walls and floor"
+      },
+      {
+        "time_s": 23.2,
+        "step": "STEP 3 / 7",
+        "title": "Create 3D Asset from Photo",
+        "subtitle": "Drop real furniture & close-up photos into Photos & assets to measure metric geometry"
+      },
+      {
+        "time_s": 37.75,
+        "step": "STEP 4 / 7",
+        "title": "Physics & Graspable Asset",
+        "subtitle": "Build 5-collider oak table geometry + landing surface, then create the Red cube"
+      },
+      {
+        "time_s": 50.25,
+        "step": "STEP 5 / 7",
+        "title": "Assemble & Register Task Scene",
+        "subtitle": "Place our photo-measured Coffee table and Red cube into the 3D living room"
+      },
+      {
+        "time_s": 66.17,
+        "step": "STEP 6 / 7",
+        "title": "Bind Task & Prepare Controller",
+        "subtitle": "Bind Red cube \u2192 Coffee tabletop with an instruction, then prepare the controller"
+      },
+      {
+        "time_s": 73.57,
+        "step": "STEP 7 / 7",
+        "title": "Run Simulation & Review Evidence",
+        "subtitle": "Start Nexus physics simulation \u2014 Adora Nano uses onboard RGB to pick and place the cube"
+      }
+    ]
+  }
+}

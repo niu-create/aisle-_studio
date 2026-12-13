@@ -1,0 +1,21 @@
+[package]
+name = "dorobot-nexus-native"
+version.workspace = true
+edition = "2021"
+description = "Pure-Rust in-process Nexus 3D multiphysics backend (Metal / CPU) for AISLE Studio — zero Python, zero MCP."
+
+[dependencies]
+nexus3d = { version = "0.4.0", default-features = false, features = ["dim3", "f32", "rbd", "cpu-parallel"] }
+khal = { version = "0.2", features = ["derive"] }
+rapier3d = { version = "0.34", features = ["default", "bytemuck"] }
+rapier3d-urdf = { version = "0.34", features = ["stl", "wavefront"] }
+urdf-rs = "0.9"
+pollster = "0.4"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nexus3d = { version = "0.4.0", default-features = false, features = ["dim3", "f32", "rbd", "metal", "cpu-parallel"] }
+khal = { version = "0.2", features = ["derive", "metal"] }

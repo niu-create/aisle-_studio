@@ -1,0 +1,2538 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AISLE Studio — ADR 0003 Interactive Design Mockup (Rev 4)</title>
+<style>
+  :root {
+    --ground: #18191D;
+    --chrome: #202227;
+    --chrome-border: #2B2E36;
+    --sub-border: #272A31;
+    --card: #22242A;
+    --card-border: #30343D;
+    --elevated: #2B2E35;
+    --elevated-hover: #343842;
+    --input-bg: #1B1D22;
+    --ink: #EEF0F4;
+    --ink-soft: #AEB5C2;
+    --ink-muted: #767E8E;
+    --accent: #0A84FF;
+    --accent-hover: #2492FF;
+    --accent-soft: rgba(10, 132, 255, 0.16);
+    --accent-ring: rgba(10, 132, 255, 0.42);
+    --ok: #30D158;
+    --ok-soft: rgba(48, 209, 88, 0.14);
+    --warn: #FF9F0A;
+    --warn-soft: rgba(255, 159, 10, 0.15);
+    --danger: #FF453A;
+    --danger-soft: rgba(255, 69, 58, 0.16);
+    --teal: #32D5C8;
+    --teal-soft: rgba(50, 213, 200, 0.15);
+    --shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.2L6 7.8L9.5 4.2' fill='none' stroke='%23AEB5C2' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Helvetica Neue", sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  }
+
+  [data-theme="light"] {
+    --ground: #F2F2F7;
+    --chrome: #F6F7F9;
+    --chrome-border: #DFE2E8;
+    --sub-border: #E1E4EB;
+    --card: #FFFFFF;
+    --card-border: #D9DDE5;
+    --elevated: #EEF1F6;
+    --elevated-hover: #E3E7F0;
+    --input-bg: #FFFFFF;
+    --ink: #1C1E23;
+    --ink-soft: #4B525E;
+    --ink-muted: #7E8694;
+    --accent: #007AFF;
+    --accent-hover: #0066D6;
+    --accent-soft: rgba(0, 122, 255, 0.12);
+    --accent-ring: rgba(0, 122, 255, 0.36);
+    --ok: #248A3D;
+    --ok-soft: rgba(36, 138, 61, 0.12);
+    --warn: #B25E00;
+    --warn-soft: rgba(217, 119, 6, 0.14);
+    --danger: #D70015;
+    --danger-soft: rgba(215, 0, 21, 0.12);
+    --teal: #0F9D92;
+    --teal-soft: rgba(15, 157, 146, 0.14);
+    --shadow: 0 16px 40px rgba(15, 23, 42, 0.16);
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.2L6 7.8L9.5 4.2' fill='none' stroke='%234B525E' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; width: 100%;
+    font-family: var(--font);
+    font-size: 13px;
+    color: var(--ink);
+    background: var(--ground);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app { display: flex; flex-direction: column; height: 100vh; width: 100vw; }
+
+  /* Row 1: Unified 48px Top Bar */
+  .topbar {
+    height: 48px; min-height: 48px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--chrome-border);
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding: 0 14px;
+    gap: 8px;
+    user-select: none;
+  }
+  .brand-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .traffic { display: flex; gap: 7px; padding-left: 2px; }
+  .traffic span { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+  .traffic .r { background: #FF5F56; } .traffic .y { background: #FFBD2E; } .traffic .g { background: #27C93F; }
+  .brand-title { font-weight: 700; font-size: 13.5px; letter-spacing: -0.01em; white-space: nowrap; }
+  .adr-pill {
+    font-size: 10px; font-weight: 600; color: var(--ink-muted);
+    background: var(--elevated); border: 1px solid var(--card-border);
+    padding: 2px 7px; border-radius: 99px; white-space: nowrap;
+  }
+
+  /* Stateful 5-Stage Pipeline Stepper */
+  .pipeline { display: flex; align-items: center; gap: 2px; height: 46px; }
+  .stage-sep { color: var(--ink-muted); opacity: 0.45; font-size: 13px; padding: 0 2px; }
+  .stage-tab {
+    position: relative; height: 42px; padding: 0 11px; border: none; background: transparent;
+    color: var(--ink-soft); font-family: var(--font); font-size: 12.5px; font-weight: 500;
+    border-radius: 6px; display: inline-flex; align-items: center; gap: 6px;
+    cursor: pointer; transition: background 120ms ease, color 120ms ease; white-space: nowrap;
+  }
+  .stage-tab:hover { background: var(--elevated); color: var(--ink); }
+  .stage-tab.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .stage-tab.active::after {
+    content: ""; position: absolute; left: 8px; right: 8px; bottom: -3px;
+    height: 2px; border-radius: 2px; background: var(--accent);
+  }
+  .stage-num {
+    width: 17px; height: 17px; border-radius: 50%; font-size: 10px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--card-border); background: var(--elevated); color: var(--ink-soft);
+  }
+  .stage-tab.active .stage-num { border-color: var(--accent); background: var(--accent); color: #fff; }
+  .stage-badge { font-size: 10.5px; font-weight: 700; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+  .badge-ok { color: var(--ok); }
+  .badge-default { color: var(--ink-muted); }
+  .badge-next { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .badge-warn { color: var(--warn); }
+  .badge-muted { color: var(--ink-muted); opacity: 0.55; }
+
+  .topbar-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+  .util-btn {
+    height: 28px; padding: 0 9px; border-radius: 5px;
+    border: 1px solid var(--card-border); background: var(--elevated); color: var(--ink);
+    font-family: var(--font); font-size: 11.5px; font-weight: 500;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    transition: background 120ms, border-color 120ms; white-space: nowrap;
+  }
+  .util-btn:hover { background: var(--elevated-hover); }
+  .util-btn.active-pill { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .pulse-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); display: inline-block; }
+  .pulse-dot.off { background: var(--ink-muted); }
+
+  /* Row 2: 44px Ground-Blended Sub-Header Bar */
+  .subbar {
+    height: 44px; min-height: 44px;
+    background: var(--ground); border-bottom: 1px solid var(--sub-border);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px; gap: 12px; user-select: none;
+  }
+  .submodes { display: flex; align-items: center; gap: 4px; }
+  .sub-tab {
+    position: relative; height: 32px; padding: 0 11px; border-radius: 5px; border: none;
+    background: transparent; color: var(--ink-soft); font-family: var(--font);
+    font-size: 12px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .sub-tab:hover { background: var(--elevated); color: var(--ink); }
+  .sub-tab.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .sub-tab.secondary-group { border: 1px solid var(--card-border); color: var(--ink-muted); margin-left: 6px; }
+  .sub-tab.secondary-group:hover { color: var(--ink); }
+
+  .subbar-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .mission-pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
+    border-radius: 99px; background: var(--card); border: 1px solid var(--card-border);
+    font-size: 11px; color: var(--ink-soft); white-space: nowrap;
+  }
+  .mission-pill .sep { opacity: 0.4; }
+  .mission-pill .tok { cursor: pointer; }
+  .mission-pill .tok:hover { color: var(--accent); text-decoration: underline; }
+  .mission-pill .tok-ok { color: var(--ok); font-weight: 600; }
+  .mission-pill .tok-warn { color: var(--warn); font-weight: 600; }
+  .mission-pill .tok-next { color: var(--accent); font-weight: 600; }
+
+  .btn-primary {
+    height: 32px; padding: 0 14px; border-radius: 6px;
+    border: 1px solid var(--accent); background: var(--accent); color: #fff;
+    font-family: var(--font); font-size: 12px; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary:disabled { background: var(--elevated); border-color: var(--card-border); color: var(--ink-muted); cursor: not-allowed; }
+  .btn-tool {
+    height: 30px; padding: 0 11px; border-radius: 6px;
+    border: 1px solid var(--card-border); background: var(--elevated); color: var(--ink);
+    font-family: var(--font); font-size: 11.5px; font-weight: 500;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  .btn-tool:hover { background: var(--elevated-hover); }
+
+  /* Scalable Pull-Down Control (AisleChoice / DropDown) */
+  .field-group { display: flex; flex-direction: column; gap: 5px; }
+  .field-label {
+    font-size: 11px; font-weight: 600; color: var(--ink-soft);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .select-ctrl {
+    width: 100%; height: 36px;
+    padding: 0 30px 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--card-border);
+    background-color: var(--input-bg);
+    background-image: var(--chevron);
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 500;
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    outline: none;
+    transition: border-color 120ms, background-color 120ms;
+  }
+  .select-ctrl:hover { border-color: var(--accent-ring); }
+  .select-ctrl:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .select-ctrl.compact { height: 32px; font-size: 11.5px; }
+  .text-ctrl {
+    width: 100%; height: 34px; padding: 0 10px;
+    border-radius: 6px; border: 1px solid var(--card-border);
+    background: var(--input-bg); color: var(--ink);
+    font-family: var(--font); font-size: 12px; outline: none;
+  }
+  .text-ctrl:focus { border-color: var(--accent); }
+
+  /* Main Split Shell: Workspace + OctoSense Push-Layout Agent Panel */
+  .shell-body { flex: 1; min-height: 0; display: flex; flex-direction: row; overflow: hidden; }
+  .shell-body.dock-bottom { flex-direction: column; }
+  .workspace { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+  .page-pad { flex: 1; min-height: 0; padding: 12px 16px; display: flex; gap: 12px; overflow: hidden; }
+  .page-scroll { flex: 1; min-height: 0; padding: 12px 24px; overflow-y: auto; display: flex; justify-content: center; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--card-border);
+    border-radius: 8px; display: flex; flex-direction: column; overflow: hidden;
+  }
+  .card-pad { padding: 14px 16px; gap: 11px; }
+  .card-title { font-size: 12.5px; font-weight: 600; color: var(--ink); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .section-lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-muted); margin-top: 2px; }
+  .muted { color: var(--ink-soft); font-size: 12px; line-height: 1.45; }
+  .small-muted { color: var(--ink-muted); font-size: 11px; line-height: 1.4; }
+
+  .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-size: 11px; font-weight: 500; padding: 3px 8px; border-radius: 99px;
+    border: 1px solid var(--card-border); background: var(--elevated); color: var(--ink-soft);
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .chip.ok { background: var(--ok-soft); border-color: rgba(48,209,88,0.35); color: var(--ok); }
+  .chip.warn { background: var(--warn-soft); border-color: rgba(255,159,10,0.4); color: var(--warn); }
+  .chip.accent { background: var(--accent-soft); border-color: var(--accent-ring); color: var(--accent); }
+  .chip.teal { background: var(--teal-soft); border-color: rgba(50,213,200,0.4); color: var(--teal); }
+
+  /* 3D Viewport */
+  .viewport-box {
+    flex: 1; min-width: 0; min-height: 0;
+    background: radial-gradient(ellipse at 50% 42%, #262A35 0%, #191B21 75%);
+    border-radius: 6px; position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .viewport-hud-tl { position: absolute; top: 10px; left: 12px; font-size: 10.5px; color: #C5CCD8; display: flex; flex-direction: column; gap: 3px; pointer-events: none; }
+  .viewport-hud-tr { position: absolute; top: 10px; right: 12px; display: flex; gap: 6px; }
+  .hud-pill { background: rgba(24, 25, 29, 0.78); border: 1px solid rgba(255,255,255,0.12); color: #E5E9F0; font-size: 10.5px; padding: 4px 8px; border-radius: 5px; backdrop-filter: blur(8px); }
+  .hud-pill.ok { border-color: rgba(48,209,88,0.5); color: #7EE79A; }
+  .hud-pill.warn { border-color: rgba(255,159,10,0.55); color: #FFC15E; }
+  .overlay-btn {
+    background: rgba(24, 25, 29, 0.78); border: 1px solid rgba(255,255,255,0.14);
+    color: #AEB5C2; font-family: var(--font); font-size: 10px; font-weight: 600;
+    padding: 3px 7px; border-radius: 5px; cursor: pointer; backdrop-filter: blur(8px);
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .overlay-btn:hover { color: #EEF0F4; border-color: rgba(255,255,255,0.28); }
+  .overlay-btn.on { background: rgba(10, 132, 255, 0.24); border-color: rgba(10, 132, 255, 0.65); color: #8AC8FF; }
+
+  /* 3-Column Triplet & FK Joint Sliders */
+  .triplet-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  .triplet-cell {
+    background: var(--input-bg); border: 1px solid var(--card-border); border-radius: 4px;
+    padding: 4px 6px; font-family: var(--mono); font-size: 10.5px; color: var(--ink);
+    display: flex; justify-content: space-between; align-items: center; gap: 3px;
+  }
+  .triplet-cell .ax { font-weight: 700; font-size: 9.5px; }
+  .ax-x { color: #FF5A52; } .ax-y { color: #34D372; } .ax-z { color: #3B9CFF; }
+  .fk-row {
+    background: var(--elevated); border: 1px solid var(--card-border); border-radius: 6px;
+    padding: 7px 9px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .fk-row.near-limit { border-color: rgba(255,159,10,0.55); background: var(--warn-soft); }
+  .fk-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; }
+  .fk-name { font-family: var(--mono); font-weight: 600; color: var(--ink); font-size: 10.5px; }
+  .fk-val { font-family: var(--mono); font-size: 10.5px; color: var(--teal); font-weight: 600; }
+  .fk-slider { width: 100%; height: 4px; accent-color: var(--accent); cursor: pointer; }
+  .fk-bounds { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 9px; color: var(--ink-muted); }
+
+  /* Onboard RGB PiP Inset */
+  .pip-box {
+    position: absolute; right: 12px; bottom: 12px; width: 196px;
+    background: rgba(18, 20, 25, 0.92); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 7px; overflow: hidden; box-shadow: 0 8px 22px rgba(0,0,0,0.55); z-index: 5;
+  }
+  .pip-head {
+    padding: 4px 7px; background: rgba(30, 33, 40, 0.95); border-bottom: 1px solid rgba(255,255,255,0.1);
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    font-size: 9.5px; font-weight: 600; color: #DCE2EE;
+  }
+  .pip-select {
+    background: rgba(18, 20, 25, 0.85); color: #EEF0F4; border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 4px; font-size: 9.5px; padding: 1px 4px; font-family: var(--font); outline: none;
+  }
+
+  /* Telemetry Sparkline Strip & Transport Bar */
+  .tele-panel {
+    background: var(--input-bg); border: 1px solid var(--card-border); border-radius: 7px;
+    padding: 6px 10px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .tele-lane { display: grid; grid-template-columns: 128px 1fr 78px; align-items: center; gap: 8px; height: 24px; }
+  .tele-lbl { font-size: 10px; font-weight: 600; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tele-val { font-family: var(--mono); font-size: 10px; text-align: right; color: var(--ink); white-space: nowrap; }
+  .scrubber-wrap { position: relative; display: flex; align-items: center; height: 18px; }
+  .event-marker {
+    position: absolute; top: 2px; width: 3px; height: 14px; border-radius: 2px;
+    background: var(--warn); pointer-events: none; z-index: 2;
+  }
+  .transport-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .transport-grp { display: flex; align-items: center; gap: 4px; }
+  .t-btn {
+    height: 26px; min-width: 28px; padding: 0 7px; border-radius: 5px;
+    border: 1px solid var(--card-border); background: var(--elevated); color: var(--ink);
+    font-family: var(--font); font-size: 11px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .t-btn:hover { background: var(--elevated-hover); }
+  .t-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .btn-danger {
+    height: 32px; padding: 0 12px; border-radius: 6px;
+    border: 1px solid rgba(255,69,58,0.7); background: var(--danger-soft); color: var(--danger);
+    font-family: var(--font); font-size: 11.5px; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  .btn-danger:hover { background: var(--danger); color: #fff; }
+
+  /* Batch Experiments Table & Compare Grid */
+  .data-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  .data-table th {
+    text-align: left; padding: 7px 10px; font-size: 10px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-muted);
+    background: var(--chrome); border-bottom: 1px solid var(--card-border);
+  }
+  .data-table td { padding: 7px 10px; border-bottom: 1px solid var(--card-border); color: var(--ink); vertical-align: middle; }
+  .data-table tr:last-child td { border-bottom: none; }
+  .data-table tr:hover td { background: var(--elevated); }
+  .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .progress-track { width: 100%; height: 6px; border-radius: 99px; background: var(--elevated); overflow: hidden; }
+  .progress-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--teal)); border-radius: 99px; }
+
+  /* Scene Workspace */
+  .scene-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .scene-toolbar {
+    height: 34px; background: var(--chrome); border-bottom: 1px solid var(--chrome-border);
+    display: flex; align-items: center; padding: 0 10px; gap: 8px; font-size: 11px; color: var(--ink-soft); user-select: none;
+  }
+  .scene-toolbar .doc-pill { background: var(--elevated); border: 1px solid var(--card-border); color: var(--ink); padding: 3px 9px; border-radius: 4px; font-weight: 600; }
+  .scene-toolbar .menu-item { padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+  .scene-toolbar .menu-item:hover { background: var(--elevated); color: var(--ink); }
+  .scene-main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+  .scene-canvas-wrap { flex: 1; min-width: 0; position: relative; background: #23252B; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .tool-shelf { position: absolute; top: 10px; left: 10px; background: rgba(32, 34, 39, 0.92); border: 1px solid #3A3E48; border-radius: 6px; padding: 4px; display: flex; flex-direction: column; gap: 3px; z-index: 4; }
+  .shelf-btn { width: 28px; height: 28px; border-radius: 4px; border: none; background: transparent; color: #C5CCD8; font-size: 13px; cursor: pointer; }
+  .shelf-btn.active { background: var(--accent); color: #fff; }
+  .scene-inspector { width: 256px; min-width: 220px; background: var(--card); border-left: 1px solid var(--card-border); display: flex; flex-direction: column; overflow: hidden; }
+  .outliner-list { padding: 6px 8px; border-bottom: 1px solid var(--card-border); display: flex; flex-direction: column; gap: 2px; max-height: 44%; overflow-y: auto; }
+  .outliner-row { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; border-radius: 5px; font-size: 11.5px; color: var(--ink-soft); cursor: pointer; }
+  .outliner-row:hover { background: var(--elevated); color: var(--ink); }
+  .outliner-row.selected { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .inspector-tabs { display: flex; border-bottom: 1px solid var(--card-border); background: var(--chrome); }
+  .insp-tab { flex: 1; height: 30px; padding: 0 4px; border: none; background: transparent; color: var(--ink-muted); font-size: 10.5px; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
+  .insp-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .insp-body { flex: 1; padding: 10px 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; font-size: 11.5px; }
+  .kv-grid { display: grid; grid-template-columns: 62px 1fr; gap: 6px 8px; align-items: center; }
+  .kv-val { background: var(--input-bg); border: 1px solid var(--card-border); border-radius: 4px; padding: 4px 7px; font-family: var(--mono); font-size: 11px; color: var(--ink); }
+
+  /* Scene Starter Overlay */
+  .starter-overlay { position: absolute; inset: 0; background: rgba(18, 20, 25, 0.56); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 6; padding: 20px; }
+  .starter-card { width: 480px; max-width: 100%; background: var(--card); border: 1px solid var(--card-border); border-radius: 12px; padding: 20px 22px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 14px; }
+  .starter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+  .starter-opt { padding: 12px; border-radius: 8px; border: 1px solid var(--card-border); background: var(--elevated); color: var(--ink); text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px; transition: border-color 120ms, background 120ms; }
+  .starter-opt:hover { border-color: var(--accent); background: var(--elevated-hover); }
+  .starter-opt.featured { grid-column: 1 / -1; background: linear-gradient(135deg, rgba(10,132,255,0.22), rgba(50,213,200,0.12)); border-color: var(--accent); }
+  .starter-opt strong { font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+  .starter-opt span { font-size: 11px; color: var(--ink-soft); line-height: 1.35; }
+
+  /* Dedicated Local Agent Onboarding Page (Hagency Desktop model) */
+  .onboard-wrap {
+    width: 780px; max-width: 100%;
+    display: flex; flex-direction: column; gap: 10px;
+    padding-bottom: 14px;
+  }
+  .onboard-banner {
+    background: linear-gradient(135deg, rgba(10,132,255,0.15), rgba(50,213,200,0.08));
+    border: 1px solid var(--accent-ring);
+    border-radius: 10px;
+    padding: 12px 16px;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+  }
+  .onboard-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .account-box {
+    background: var(--elevated);
+    border: 1px solid var(--card-border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .account-box.connected { border-color: rgba(48,209,88,0.4); background: var(--ok-soft); }
+  .account-box.offline { border-color: var(--card-border); background: var(--elevated); }
+  .disclosure-btn {
+    border: none; background: transparent; color: var(--ink-soft);
+    font-family: var(--font); font-size: 12px; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 4px 0;
+  }
+  .disclosure-btn:hover { color: var(--ink); }
+  .advanced-box {
+    background: var(--elevated); border: 1px solid var(--card-border);
+    border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+  }
+
+  /* OctoSense-Style Push-Layout Agent Panel (Clean — NO runtime switcher inside chat!) */
+  .agent-pane {
+    width: 392px; min-width: 392px;
+    background: var(--chrome); border-left: 2px solid var(--accent);
+    display: flex; flex-direction: column; overflow: hidden;
+    transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                min-width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                height 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                min-height 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 180ms ease;
+  }
+  .agent-pane.closed { width: 0 !important; min-width: 0 !important; border-left-width: 0 !important; opacity: 0; pointer-events: none; }
+  .bottom-ctx-inline { display: none; font-size: 10.5px; color: var(--ink-soft); align-items: center; gap: 6px; white-space: nowrap; }
+  .shell-body.dock-bottom .agent-pane {
+    width: 100%; min-width: 100%; height: 262px; min-height: 262px;
+    border-left: none; border-top: 2px solid var(--accent);
+  }
+  .shell-body.dock-bottom .agent-pane.closed { height: 0 !important; min-height: 0 !important; border-top-width: 0 !important; }
+  .shell-body.dock-bottom .agent-header { padding: 5px 12px; min-height: 34px; }
+  .shell-body.dock-bottom .context-strip { display: none; }
+  .shell-body.dock-bottom .bottom-ctx-inline { display: inline-flex; }
+  .shell-body.dock-bottom .chat-feed { padding: 8px 12px; gap: 6px; }
+  .shell-body.dock-bottom .quick-prompts { padding: 4px 12px 2px; }
+  .shell-body.dock-bottom .composer { padding: 5px 12px 7px; }
+  .shell-body.dock-bottom .composer input { height: 30px; }
+  .shell-body.dock-bottom #btnChatSend { height: 30px !important; }
+
+  .agent-header {
+    padding: 9px 12px; border-bottom: 1px solid var(--chrome-border);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .agent-title-grp { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .agent-title { font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+  .active-profile-badge {
+    font-size: 10.5px; font-weight: 600;
+    padding: 2px 8px; border-radius: 99px;
+    background: var(--card); border: 1px solid var(--card-border);
+    color: var(--ink-soft); display: inline-flex; align-items: center; gap: 5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .context-strip {
+    padding: 6px 12px; background: var(--card); border-bottom: 1px solid var(--card-border);
+    font-size: 10.5px; color: var(--ink-soft);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .context-strip code { font-family: var(--mono); font-size: 10px; color: var(--teal); }
+
+  /* ChatModel Ledger */
+  .chat-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 9px; }
+  .msg { max-width: 94%; padding: 8px 11px; border-radius: 8px; font-size: 12px; line-height: 1.45; }
+  .msg.user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 3px; }
+  .msg.assistant { align-self: flex-start; background: var(--card); border: 1px solid var(--card-border); color: var(--ink); border-bottom-left-radius: 3px; }
+  .msg .speaker { font-size: 10px; font-weight: 700; opacity: 0.7; margin-bottom: 3px; }
+  .tool-group { display: flex; flex-direction: column; gap: 4px; }
+  .tool-card {
+    background: var(--input-bg); border: 1px solid var(--card-border); border-radius: 6px;
+    padding: 6px 9px; font-family: var(--mono); font-size: 10.5px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink-soft);
+  }
+  .tool-card .t-name { color: var(--ink); font-weight: 600; }
+  .tool-card .t-ok { color: var(--ok); font-weight: 700; }
+  .tool-card .t-warn { color: var(--warn); font-weight: 700; }
+
+  .question-card { background: var(--card); border: 1px solid var(--accent); border-radius: 8px; padding: 9px 11px; display: flex; flex-direction: column; gap: 7px; }
+  .question-card .q-title { font-size: 11.5px; font-weight: 600; color: var(--ink); }
+  .question-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .q-opt { border: 1px solid var(--accent-ring); background: var(--accent-soft); color: var(--accent); font-family: var(--font); font-size: 11px; font-weight: 600; padding: 5px 9px; border-radius: 6px; cursor: pointer; }
+  .q-opt:hover { background: var(--accent); color: #fff; }
+  .q-opt.chosen { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+
+  .preview-card { background: linear-gradient(180deg, rgba(10,132,255,0.12), rgba(10,132,255,0.04)); border: 1px solid var(--accent-ring); border-radius: 8px; padding: 9px 11px; display: flex; flex-direction: column; gap: 7px; }
+  .preview-card.applied { background: var(--ok-soft); border-color: rgba(48,209,88,0.4); }
+  .preview-actions { display: flex; gap: 6px; align-items: center; }
+
+  .approval-inline { background: var(--warn-soft); border: 1px solid rgba(255,159,10,0.45); border-radius: 8px; padding: 8px 10px; font-size: 11.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+  .quick-prompts { padding: 6px 12px 2px; display: flex; gap: 5px; flex-wrap: wrap; border-top: 1px solid var(--chrome-border); }
+  .q-chip { font-size: 10.5px; padding: 4px 8px; border-radius: 99px; border: 1px solid var(--card-border); background: var(--elevated); color: var(--ink-soft); cursor: pointer; font-family: var(--font); }
+  .q-chip:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .composer { padding: 8px 12px 10px; display: flex; gap: 6px; align-items: center; }
+  .composer input { flex: 1; height: 34px; background: var(--input-bg); border: 1px solid var(--card-border); border-radius: 6px; padding: 0 10px; color: var(--ink); font-family: var(--font); font-size: 12px; outline: none; }
+  .composer input:focus { border-color: var(--accent); }
+
+  .readiness-list { display: flex; flex-direction: column; gap: 8px; margin: 4px 0; }
+  .ready-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 7px; background: var(--elevated); border: 1px solid var(--card-border); }
+  .ready-row.ok { border-color: rgba(48,209,88,0.35); }
+  .ready-row.missing { border-color: var(--accent-ring); background: var(--accent-soft); }
+
+  /* Bottom 26px Status Strip */
+  .status-strip { height: 26px; min-height: 26px; background: var(--chrome); border-top: 1px solid var(--chrome-border); padding: 0 12px; display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--ink-muted); user-select: none; }
+  .status-left, .status-right { display: flex; align-items: center; gap: 10px; }
+  .kbd { font-family: var(--mono); font-size: 9.5px; padding: 1px 5px; border-radius: 3px; background: var(--elevated); border: 1px solid var(--card-border); color: var(--ink-soft); }
+
+  /* Host-Owned Approval Modal Sheet */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(10, 12, 16, 0.68); backdrop-filter: blur(5px); display: none; align-items: center; justify-content: center; z-index: 50; }
+  .modal-backdrop.open { display: flex; }
+  .approval-sheet { width: 500px; max-width: 92vw; background: var(--card); border: 1px solid rgba(255,159,10,0.6); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; }
+  .sheet-head { padding: 14px 18px; background: var(--warn-soft); border-bottom: 1px solid rgba(255,159,10,0.28); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .sheet-head strong { color: var(--warn); font-size: 13px; display: flex; align-items: center; gap: 7px; }
+  .sheet-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 11px; }
+  .impact-card {
+    background: var(--elevated); border: 1px solid var(--card-border); border-radius: 8px;
+    padding: 11px 13px; display: grid; grid-template-columns: 92px 1fr; gap: 7px 10px;
+    font-size: 12px; align-items: baseline;
+  }
+  .impact-card .imp-k { font-size: 11px; font-weight: 600; color: var(--ink-muted); }
+  .impact-card .imp-v { color: var(--ink); font-weight: 500; line-height: 1.38; }
+  .tech-details { border: 1px solid var(--card-border); border-radius: 7px; background: var(--input-bg); }
+  .tech-details summary {
+    padding: 8px 11px; font-size: 11px; font-weight: 600; color: var(--ink-soft);
+    cursor: pointer; user-select: none; list-style: none; display: flex; align-items: center; justify-content: space-between;
+  }
+  .tech-details summary::-webkit-details-marker { display: none; }
+  .tech-details[open] summary { border-bottom: 1px solid var(--card-border); color: var(--ink); }
+  .code-block { padding: 10px 12px; font-family: var(--mono); font-size: 11px; color: var(--ink); white-space: pre-wrap; line-height: 1.45; }
+  .sheet-foot { padding: 12px 18px; background: var(--chrome); border-top: 1px solid var(--card-border); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .btn-deny-safe {
+    height: 34px; padding: 0 16px; border-radius: 6px;
+    border: 1.5px solid var(--ink-soft); background: var(--elevated); color: var(--ink);
+    font-family: var(--font); font-size: 12px; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn-deny-safe:hover { background: var(--elevated-hover); border-color: var(--ink); }
+  .btn-approve-caution {
+    height: 34px; padding: 0 14px; border-radius: 6px;
+    border: 1px solid rgba(255,159,10,0.65); background: var(--warn-soft); color: var(--warn);
+    font-family: var(--font); font-size: 12px; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn-approve-caution:hover { background: var(--warn); color: #111; }
+  .scrubber { width: 100%; accent-color: var(--accent); cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Row 1: Unified 48px Header -->
+  <header class="topbar">
+    <div class="brand-left">
+      <div class="traffic"><span class="r"></span><span class="y"></span><span class="g"></span></div>
+      <div class="brand-title">AISLE Studio</div>
+      <span class="adr-pill" data-i18n="adr_badge">ADR 0003 Rev 4</span>
+    </div>
+
+    <nav class="pipeline" id="pipelineNav" aria-label="Workflow stages"></nav>
+
+    <div class="topbar-right">
+      <button class="util-btn" id="btnAgentSetup" title="Local Agent Onboarding & Profile">
+        <span>⚙</span>
+        <span data-i18n="agent_setup_btn">Agent setup</span>
+      </button>
+      <button class="util-btn active-pill" id="btnAgentToggle" title="Toggle Agent Chat Panel (⌘J / F8)">
+        <span class="pulse-dot" id="agentStatusDot"></span>
+        <span data-i18n="agent_btn">Agent</span>
+        <span class="kbd" style="border:none;background:transparent;padding:0;opacity:0.75">⌘J</span>
+      </button>
+      <button class="util-btn" id="btnLang">中文</button>
+      <button class="util-btn" id="btnTheme">Light</button>
+    </div>
+  </header>
+
+  <!-- Row 2: 44px Ground-Blended Sub-Header Bar -->
+  <div class="subbar">
+    <div class="submodes" id="subModes"></div>
+    <div class="subbar-right">
+      <div class="mission-pill" id="missionPill"></div>
+      <button class="btn-primary" id="primaryCta"></button>
+    </div>
+  </div>
+
+  <!-- Body: Workspace + OctoSense Push-Layout Agent Panel -->
+  <div class="shell-body" id="shellBody">
+    <main class="workspace" id="workspace"></main>
+
+    <!-- OctoSense-Style Dockable Agent Chat Panel (NO runtime switcher inside chat) -->
+    <aside class="agent-pane" id="agentPane">
+      <div class="agent-header">
+        <div class="agent-title-grp">
+          <span style="color:var(--accent);font-size:14px">✦</span>
+          <span class="agent-title" data-i18n="agent_title">Studio Agent</span>
+          <span class="active-profile-badge" id="chatActiveBadge"></span>
+          <span class="bottom-ctx-inline" id="bottomCtxInline"></span>
+        </div>
+        <div style="display:flex;gap:4px">
+          <button class="util-btn" id="btnChatConfig" style="height:24px;padding:0 7px;font-size:10.5px" title="Open Local Agent Onboarding">⚙</button>
+          <button class="util-btn" id="btnDockToggle" style="height:24px;padding:0 7px;font-size:10.5px">Bottom</button>
+          <button class="util-btn" id="btnAgentClose" style="height:24px;padding:0 7px;font-size:11px">✕</button>
+        </div>
+      </div>
+
+      <!-- Host-Provisioned Context Strip (hidden when Bottom dock merges it into header) -->
+      <div class="context-strip" id="contextStrip"></div>
+
+      <!-- Typed ChatModel Ledger -->
+      <div class="chat-feed" id="chatFeed"></div>
+
+      <!-- Contextual Quick-Prompts -->
+      <div class="quick-prompts" id="quickPrompts"></div>
+
+      <!-- Composer -->
+      <form class="composer" id="chatForm">
+        <input type="text" id="chatInput" placeholder="Ask agent to edit, bind, run, or diagnose…" autocomplete="off" />
+        <button type="submit" class="btn-primary" id="btnChatSend" style="height:34px;padding:0 12px" data-i18n="send">Send</button>
+      </form>
+    </aside>
+  </div>
+
+  <!-- Bottom 26px Status Strip -->
+  <footer class="status-strip">
+    <div class="status-left">
+      <span id="statusMsg">Ready</span>
+      <span style="opacity:0.4">·</span>
+      <span id="statusAgent"></span>
+    </div>
+    <div class="status-right">
+      <span><span class="kbd">⌘1–5</span> <span data-i18n="tabs">Tabs</span></span>
+      <span><span class="kbd">⌘J</span> <span data-i18n="agent_btn">Agent</span></span>
+      <span><span class="kbd">⌘⇧L</span> <span data-i18n="theme">Theme</span></span>
+      <span id="statusCtx">Adora Nano · Dark</span>
+    </div>
+  </footer>
+</div>
+
+<!-- Host-Owned Approval Modal Sheet -->
+<div class="modal-backdrop" id="approvalModal">
+  <div class="approval-sheet">
+    <div class="sheet-head">
+      <strong>⚠ <span data-i18n="approval_title">Operator Approval Required</span></strong>
+      <span class="chip warn" style="font-size:10px" id="approvalTimeoutChip">Default deny · 09:58</span>
+    </div>
+    <div class="sheet-body">
+      <div class="muted" data-i18n="approval_desc">The agent requested a hardware or release-boundary action. Only you can authorize it.</div>
+      <div class="impact-card" id="approvalImpactCard"></div>
+      <details class="tech-details" id="approvalDetails">
+        <summary><span data-i18n="tech_details">▸ Technical details (JSON)</span><span class="small-muted" data-i18n="host_enforced">Host-enforced boundary</span></summary>
+        <div class="code-block" id="approvalPayload"></div>
+      </details>
+      <div class="small-muted" data-i18n="approval_note">Enforced by AISLE Studio host security boundary · Decision recorded in local audit log.</div>
+    </div>
+    <div class="sheet-foot">
+      <span class="small-muted" id="approvalOrigin"></span>
+      <div style="display:flex;gap:8px">
+        <button class="btn-deny-safe" id="btnApprovalDeny" data-i18n="deny">Deny (Esc)</button>
+        <button class="btn-approve-caution" id="btnApprovalAllow" data-i18n="approve_once">Approve once</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const I18N = {
+  en: {
+    adr_badge: "ADR 0003 Rev 4",
+    agent_setup_btn: "Agent setup",
+    agent_btn: "Agent",
+    agent_title: "Studio Agent",
+    send: "Send",
+    tabs: "Tabs",
+    theme: "Theme",
+    stages: ["Robot", "Scene", "Task", "Run", "Evidence"],
+    stageMap: { robot: "Robot", scene: "Scene", task: "Task", run: "Run", evidence: "Evidence", onboarding: "Agent setup" },
+    approval_title: "Operator Approval Required",
+    approval_desc: "The agent requested a hardware or release-boundary action. Only you can authorize it.",
+    tech_details: "▸ Technical details (JSON)",
+    host_enforced: "Host-enforced boundary",
+    approval_note: "Enforced by AISLE Studio host security boundary · Decision recorded in local audit log.",
+    deny: "Deny (Esc)", approve_once: "Approve once",
+    placeholder: "Ask agent to edit, bind, run, or diagnose…",
+    bottom: "Bottom", side: "Side",
+    light: "Light", dark: "Dark",
+    ready: "Ready",
+  },
+  zh: {
+    adr_badge: "ADR 0003 Rev 4",
+    agent_setup_btn: "智能体配置",
+    agent_btn: "智能体",
+    agent_title: "Studio 智能体",
+    send: "发送",
+    tabs: "页面",
+    theme: "主题",
+    stages: ["机器人", "场景", "任务", "运行", "证据"],
+    stageMap: { robot: "机器人", scene: "场景", task: "任务", run: "运行", evidence: "证据", onboarding: "智能体配置" },
+    approval_title: "需要操作员审批",
+    approval_desc: "智能体请求执行物理硬件或发布签署操作，必须由操作员本人明确授权。",
+    tech_details: "▸ 技术细节 (JSON)",
+    host_enforced: "宿主强制边界",
+    approval_note: "由 AISLE Studio 宿主安全边界强制拦截 · 审批决策将记入本地审计日志。",
+    deny: "拒绝 (Esc)", approve_once: "批准一次",
+    placeholder: "让智能体搭建、优化、运行或诊断…",
+    bottom: "底部停靠", side: "侧栏停靠",
+    light: "浅色", dark: "深色",
+    ready: "就绪",
+  }
+};
+
+const ROBOTS = {
+  nano:   {
+    name: "Adora Nano",
+    option: "Adora Nano · Mobile Dual-Arm (17 DOF)",       zhOption: "Adora Nano · 移动双臂（17 自由度）",
+    dofs: "17 actuated (dual-arm + mobile base)",          zhDofs: "17 驱动关节（双臂 + 移动底盘）",
+    reach: "0.85 m front envelope",                        zhReach: "前方 0.85 m 工作包络",
+    cams: "Head + L/R Wrist RGB (3×)",                     zhCams: "头部 + 左右腕部 RGB（3 路）",
+    kind: "nano",
+    badge: "3× RGB calibrated",                            zhBadge: "3 路 RGB 已标定",
+  },
+  g1:     {
+    name: "Unitree G1",
+    option: "Unitree G1 · Humanoid (29 DOF)",              zhOption: "Unitree G1 · 人形机器人（29 自由度）",
+    dofs: "29 actuated (floating-base humanoid)",          zhDofs: "29 驱动关节（浮动基座人形）",
+    reach: "0.72 m shoulder reach",                        zhReach: "肩部 0.72 m 操作范围",
+    cams: "Operator external RGB + IMU",                   zhCams: "外部视角 RGB + 机身 IMU",
+    kind: "humanoid",
+    badge: "IMU + Encoders",                               zhBadge: "IMU + 关节编码器",
+  },
+  h1:     {
+    name: "Unitree H1",
+    option: "Unitree H1 · Full-Size Humanoid (19 DOF)",    zhOption: "Unitree H1 · 全尺寸人形（19 自由度）",
+    dofs: "19 actuated (full-size bipedal)",               zhDofs: "19 驱动关节（全尺寸双足）",
+    reach: "0.80 m dual-arm reach",                        zhReach: "双臂 0.80 m 操作范围",
+    cams: "Head depth + IMU",                              zhCams: "头部深度相机 + IMU",
+    kind: "humanoid",
+    badge: "Standing fixture",                             zhBadge: "站立夹具就绪",
+  },
+  so101:  {
+    name: "SO-101 Follower",
+    option: "SO-101 Follower · Tabletop Arm (6 DOF)",      zhOption: "SO-101 Follower · 桌面机械臂（6 自由度）",
+    dofs: "6 actuated (5-axis + gripper)",                 zhDofs: "6 驱动关节（5 轴 + 夹爪）",
+    reach: "0.42 m tabletop workspace",                    zhReach: "0.42 m 桌面工作区",
+    cams: "Wrist + Overhead RGB",                          zhCams: "腕部 + 俯视 RGB",
+    kind: "arm",
+    badge: "LeRobot native",                               zhBadge: "原生支持 LeRobot",
+  },
+  aloha:  {
+    name: "ALOHA Bimanual",
+    option: "ALOHA Bimanual · Dual Tabletop (14 DOF)",     zhOption: "ALOHA Bimanual · 双臂桌面（14 自由度）",
+    dofs: "14 actuated (dual 6-DOF + grippers)",           zhDofs: "14 驱动关节（双 6 自由度 + 夹爪）",
+    reach: "0.58 m bimanual zone",                         zhReach: "0.58 m 双臂协作区",
+    cams: "4× RGB (2 wrist + top/front)",                  zhCams: "4 路 RGB（双腕 + 俯视/前视）",
+    kind: "arm",
+    badge: "Bimanual ready",                               zhBadge: "双臂协作就绪",
+  },
+  fr3:    {
+    name: "Franka FR3",
+    option: "Franka FR3 · Research Cobot (7 DOF)",         zhOption: "Franka FR3 · 科研协作臂（7 自由度）",
+    dofs: "7 actuated + torque sensors",                   zhDofs: "7 驱动关节 + 关节力矩传感",
+    reach: "0.855 m spherical",                            zhReach: "0.855 m 球形工作空间",
+    cams: "Eye-in-hand + External RGB",                    zhCams: "眼在手上 + 外部 RGB",
+    kind: "arm",
+    badge: "Torque-controlled",                            zhBadge: "力矩控制就绪",
+  },
+};
+
+const RUNTIMES = {
+  codex: {
+    label: "Codex",
+    proto: "codex app-server --stdio",
+    cliStatus: "Codex CLI 0.167.2 · Signed in locally (~/.codex)",
+    zhCliStatus: "已检测到 Codex CLI 0.167.2 · 本机已登录（~/.codex）",
+    connectedSub: "Ready to assist across Robot, Scene, Task, Run, and Evidence.",
+    zhConnectedSub: "已就绪，可在机器人、场景、任务、运行与证据全流程协同工作。",
+    signinHint: "Run `codex login` in Terminal if needed, then click Check local account.",
+    zhSigninHint: "如需登录，请在终端运行 `codex login`，然后点击「检查本地账号」。",
+    models: [
+      { id: "gpt-5.4", label: "gpt-5.4 (Default)", zhLabel: "gpt-5.4（默认）" },
+      { id: "gpt-5.3-codex", label: "gpt-5.3-codex (Code & Tooling)", zhLabel: "gpt-5.3-codex（代码与工具）" },
+      { id: "gpt-5.4-mini", label: "gpt-5.4-mini (Fast layout turns)", zhLabel: "gpt-5.4-mini（快速布局迭代）" },
+    ],
+    efforts: ["low", "medium", "high", "xhigh"],
+  },
+  claude: {
+    label: "Claude Code",
+    proto: "claude -p --output-format stream-json",
+    cliStatus: "Claude Code 2.1.324 · Local sign-in active",
+    zhCliStatus: "已检测到 Claude Code 2.1.324 · 本机登录有效",
+    connectedSub: "Ready to assist across Robot, Scene, Task, Run, and Evidence.",
+    zhConnectedSub: "已就绪，可在机器人、场景、任务、运行与证据全流程协同工作。",
+    signinHint: "Sign in via `claude` CLI on this device, then click Check local account.",
+    zhSigninHint: "请在本机通过 `claude` CLI 完成登录，然后点击「检查本地账号」。",
+    models: [
+      { id: "claude-sonnet-4-6", label: "claude-sonnet-4-6 (Default)", zhLabel: "claude-sonnet-4-6（默认）" },
+      { id: "claude-opus-4-6", label: "claude-opus-4-6 (Deep reasoning)", zhLabel: "claude-opus-4-6（深度推理）" },
+      { id: "claude-haiku-4-5", label: "claude-haiku-4-5 (Low latency)", zhLabel: "claude-haiku-4-5（低延迟）" },
+    ],
+    efforts: ["low", "medium", "high"],
+  },
+  octos: {
+    label: "Octos",
+    proto: "octos serve --stdio (OUP octos-ui/v1alpha1)",
+    cliStatus: "Octos 2.0.4 · 3 local profiles discovered",
+    zhCliStatus: "已检测到 Octos 2.0.4 · 已发现 3 个本地配置档案",
+    connectedSub: "Ready to assist across Robot, Scene, Task, Run, and Evidence.",
+    zhConnectedSub: "已就绪，可在机器人、场景、任务、运行与证据全流程协同工作。",
+    signinHint: "Configure a local Octos profile in `~/.config/octos/config.json`, then click Check local account.",
+    zhSigninHint: "请在 `~/.config/octos/config.json` 中配置本地档案，然后点击「检查本地账号」。",
+    models: [
+      { id: "profile:default", label: "Profile: default (DeepSeek V3)", zhLabel: "档案：default（DeepSeek V3）" },
+      { id: "profile:work", label: "Profile: work (Claude Sonnet)", zhLabel: "档案：work（Claude Sonnet）" },
+      { id: "profile:lab-local", label: "Profile: lab-local (Qwen3-Coder)", zhLabel: "档案：lab-local（Qwen3-Coder）" },
+    ],
+    efforts: ["medium", "high"],
+  },
+};
+
+const state = {
+  lang: "en",
+  theme: "dark",
+  page: "scene",         // robot | scene | task | run | evidence | onboarding
+  lastWorkPage: "scene",
+  submode: {
+    robot: "model",
+    scene: "layout",
+    task: "controller",
+    run: "simulation",
+    evidence: "trials",
+  },
+  robotInspectorTab: "setup", // setup | joints | cameras
+  sceneInspectorTab: "object",
+  overlays: { axes: true, colliders: false, fov: false },
+  fkJoints: {
+    left_shoulder_pitch:  { val: -0.42, min: -1.57, max: 2.09, unit: "rad", def: -0.42 },
+    left_elbow_pitch:     { val:  1.18, min:  0.00, max: 2.35, unit: "rad", def:  1.18 },
+    left_wrist_roll:      { val:  0.15, min: -3.14, max: 3.14, unit: "rad", def:  0.15 },
+    right_shoulder_pitch: { val: -0.28, min: -1.57, max: 2.09, unit: "rad", def: -0.28 },
+    gripper_left_finger:  { val:  0.028, min: 0.000, max: 0.042, unit: "m", def: 0.028 },
+  },
+  agentOpen: true,
+  dock: "side",
+  // Onboarded local agent profile (configured ONLY on the dedicated Onboarding page)
+  agentConnected: true,
+  agentRuntime: "codex",
+  agentModel: "gpt-5.4",
+  agentEffort: "medium",
+  agentPolicy: "preview", // preview | auto | readonly
+  agentAdvancedOpen: false,
+  agentWorkspace: "",
+  // Robot pull-downs
+  robot: "nano",
+  fixture: "standard",
+  cameraProfile: "original",
+  // Task & Run pull-downs
+  taskPerception: "onboard_rgb",
+  taskBackend: "direct_aisle",
+  runWorker: "local",
+  runCapture: "full",
+  simRunning: false,
+  simTick: 640,
+  batchWorker: "studio",
+  batchTrials: [
+    { id: "trial-101", seed: 101, perturb: "Nominal layout",         worker: "mac-studio-lab #1", status: "done",    verdict: "passed", elapsed: "11.4 s" },
+    { id: "trial-102", seed: 102, perturb: "Chair 2 -0.05 m X",      worker: "mac-studio-lab #2", status: "done",    verdict: "failed", elapsed: "4.1 s (t=412)" },
+    { id: "trial-103", seed: 103, perturb: "Red cube +0.06 m Y",     worker: "mac-studio-lab #3", status: "done",    verdict: "passed", elapsed: "12.1 s" },
+    { id: "trial-104", seed: 104, perturb: "Floor friction 0.45",    worker: "mac-studio-lab #4", status: "done",    verdict: "passed", elapsed: "11.8 s" },
+    { id: "trial-105", seed: 105, perturb: "Head lighting -20%",     worker: "mac-studio-lab #1", status: "running", verdict: "—",      elapsed: "6.2 s (54%)" },
+    { id: "trial-106", seed: 106, perturb: "Blue cube yaw +35°",     worker: "mac-studio-lab #2", status: "queued",  verdict: "—",      elapsed: "—" },
+  ],
+  // Scene state
+  sceneMode: "populated",
+  sceneSavedRev: 1,
+  sceneDirty: false,
+  hasCollision: false,
+  selectedObj: "chair2",
+  objects: [
+    { id: "table1", name: "Coffee table", kind: "table", x: 1.12, y: 0.05, z: 0.00, roll: 0, pitch: 0, yaw: 0,   w: 0.92, d: 0.56, h: 0.44, mass: null, friction: 0.60, restitution: 0.05, colliders: 5, surface: "tabletop" },
+    { id: "chair1", name: "Chair 1",      kind: "chair", x: 1.10, y: -0.95, z: 0.00, roll: 0, pitch: 0, yaw: 180, w: 0.48, d: 0.48, h: 0.80, mass: null, friction: 0.60, restitution: 0.05, colliders: 6 },
+    { id: "chair2", name: "Chair 2",      kind: "chair", x: 2.02, y: 0.35, z: 0.00, roll: 0, pitch: 0, yaw: -90, w: 0.48, d: 0.48, h: 0.80, mass: null, friction: 0.60, restitution: 0.05, colliders: 6 },
+    { id: "cube_r", name: "Red cube",     kind: "cube",  color: "#FF5A52", x: 0.30, y: 0.54, z: 0.03, roll: 0, pitch: 0, yaw: 12, w: 0.06, d: 0.06, h: 0.06, mass: 0.09, friction: 0.72, restitution: 0.08, colliders: 1, graspable: true },
+    { id: "cube_g", name: "Green cube",   kind: "cube",  color: "#34D372", x: 0.56, y: -0.52, z: 0.03, roll: 0, pitch: 0, yaw: 0,  w: 0.06, d: 0.06, h: 0.06, mass: 0.09, friction: 0.72, restitution: 0.08, colliders: 1, graspable: true },
+    { id: "cube_b", name: "Blue cube",    kind: "cube",  color: "#3B9CFF", x: 0.72, y: 0.16, z: 0.03, roll: 0, pitch: 0, yaw: 24, w: 0.06, d: 0.06, h: 0.06, mass: 0.09, friction: 0.72, restitution: 0.08, colliders: 1, graspable: true },
+  ],
+  taskBound: true,
+  taskPrepared: false,
+  runCount: 0,
+  lastVerdict: null,
+  replayTick: 412,
+  replayPlaying: false,
+  replaySpeed: "0.5x",
+  replayCamera: "head", // head | lwrist | rwrist
+  selectedTrial: "trial-001",
+  messages: [
+    { type: "msg", role: "user", text: "Build a living room with a coffee table in front of Nano, two chairs beside it, and 3 graspable cubes within reach." },
+    { type: "tools", items: [
+      { name: "scene.get_state()", status: "ok", detail: "6×4 m · Nano @ (0,0,0°)" },
+      { name: "scene.create_asset(×5)", status: "ok", detail: "table, chair, 3 cubes" },
+      { name: "scene.patch(6 ops)", status: "ok", detail: "placed 6 instances" },
+      { name: "scene.validate()", status: "warn", detail: "Chair 1 overlap 6cm → fixed" },
+      { name: "scene.validate()", status: "ok", detail: "0 issues · reach OK" },
+    ]},
+    { type: "msg", role: "assistant", speaker: "Studio Agent", text: "Created 5 parametric assets and placed 6 instances around Adora Nano's start pose. Caught a 6 cm overlap between **Chair 1** and the **Coffee table** leg on pass 1 and shifted Chair 1 to `y = -0.95 m`." },
+    { type: "preview", tx: "tx-01", summary: "Living room r1 · 6 objects · 0 collisions · All 3 cubes within 0.85 m reach", applied: true },
+  ],
+  pendingApproval: null,
+};
+
+const t = (k) => I18N[state.lang][k] ?? k;
+const zh = () => state.lang === "zh";
+const curRobot = () => ROBOTS[state.robot] || ROBOTS.nano;
+const curRuntime = () => RUNTIMES[state.agentRuntime];
+
+function openOnboarding() {
+  if (state.page !== "onboarding") state.lastWorkPage = state.page;
+  state.page = "onboarding";
+  renderAll();
+}
+
+function getStageStatus() {
+  const sceneState = state.sceneMode === "empty"
+    ? { kind: "default", sym: "○" }
+    : (state.sceneDirty || state.hasCollision) ? { kind: "warn", sym: "⚠" } : { kind: "ok", sym: "✓" };
+  const taskState = state.taskPrepared ? { kind: "ok", sym: "✓" } : { kind: "next", sym: "" };
+  const runState = !state.taskPrepared ? { kind: "muted", sym: "—" } : state.runCount > 0 ? { kind: "ok", sym: "✓" } : { kind: "next", sym: "" };
+  const evState = state.runCount === 0 ? { kind: "muted", sym: "—" } : state.lastVerdict === "failed" ? { kind: "warn", sym: "⚠" } : { kind: "ok", sym: "✓" };
+  return { robot: { kind: "ok", sym: "✓" }, scene: sceneState, task: taskState, run: runState, evidence: evState };
+}
+
+function renderPipeline() {
+  const nav = document.getElementById("pipelineNav");
+  const ids = ["robot", "scene", "task", "run", "evidence"];
+  const labels = I18N[state.lang].stages;
+  const statuses = getStageStatus();
+  nav.innerHTML = ids.map((id, i) => {
+    const st = statuses[id];
+    const badge = st.kind === "next"
+      ? `<span class="stage-badge badge-next"></span>`
+      : `<span class="stage-badge badge-${st.kind}">${st.sym}</span>`;
+    return `${i > 0 ? '<span class="stage-sep">›</span>' : ''}
+      <button class="stage-tab ${state.page === id ? 'active' : ''}" data-page="${id}">
+        <span class="stage-num">${i + 1}</span>
+        <span>${labels[i]}</span>
+        ${badge}
+      </button>`;
+  }).join("");
+  nav.querySelectorAll(".stage-tab").forEach(btn => {
+    btn.onclick = () => { state.page = btn.dataset.page; state.lastWorkPage = state.page; renderAll(); };
+  });
+}
+
+function renderSubbar() {
+  const modes = document.getElementById("subModes");
+  const pill = document.getElementById("missionPill");
+  const cta = document.getElementById("primaryCta");
+
+  if (state.page === "onboarding") {
+    modes.innerHTML = `<span class="sub-tab active">${zh() ? "本地智能体引导与配置" : "Local Agent Onboarding"}</span>`;
+    pill.innerHTML = `<span class="${state.agentConnected ? 'tok-ok' : ''}">${state.agentConnected ? `✓ ${curRuntime().label} · ${state.agentModel}` : (zh() ? '○ 离线模式（未连接智能体）' : '○ Offline · No agent connected')}</span>`;
+    cta.className = "btn-primary";
+    cta.disabled = false;
+    cta.textContent = zh() ? "← 返回工作区" : "← Back to Workspace";
+    cta.onclick = () => { state.page = state.lastWorkPage || "scene"; renderAll(); };
+    return;
+  }
+
+  const defs = {
+    robot: [
+      { id: "model", label: zh() ? "URDF 与运动学" : "URDF & Kinematics" },
+      { id: "__hw_jump", label: zh() ? "硬件预检 (阶段 5) ↗" : "Hardware preflight ↗", secondary: true },
+    ],
+    scene: [{ id: "layout", label: zh() ? "3D 布局" : "Layout" }, { id: "photos", label: zh() ? "照片与资产" : "Photos & assets" }],
+    task: [{ id: "binding", label: zh() ? "1. 场景绑定" : "1. Scene binding" }, { id: "controller", label: zh() ? "2. 控制器编排" : "2. Controller" }],
+    run: [{ id: "simulation", label: zh() ? "仿真运行" : "Simulation" }, { id: "experiments", label: zh() ? "批量实验" : "Experiments", secondary: true }],
+    evidence: [
+      { id: "trials", label: zh() ? "试验与回放" : "Trials & replay" },
+      { id: "compare", label: zh() ? "对比父试验" : "Compare vs parent" },
+      { id: "verification", label: zh() ? "验证与硬件 ▾" : "Verification & Hardware ▾", secondary: true },
+    ],
+  };
+
+  modes.innerHTML = defs[state.page].map(m => `
+    <button class="sub-tab ${state.submode[state.page] === m.id ? 'active' : ''} ${m.secondary ? 'secondary-group' : ''}" data-sub="${m.id}">${m.label}</button>
+  `).join("");
+  modes.querySelectorAll(".sub-tab").forEach(b => {
+    b.onclick = () => {
+      if (b.dataset.sub === "__hw_jump") { state.page = "evidence"; state.submode.evidence = "verification"; renderAll(); return; }
+      state.submode[state.page] = b.dataset.sub; renderAll();
+    };
+  });
+
+  const sceneText = state.sceneMode === "empty"
+    ? (zh() ? "内置默认房间" : "Default room")
+    : (state.sceneDirty ? (zh() ? "客厅 (未保存)" : "Living room (unsaved)") : (zh() ? `客厅 r${state.sceneSavedRev}` : `Living room r${state.sceneSavedRev}`));
+  const ctrlText = state.taskPrepared ? (zh() ? "控制器就绪" : "Controller ready") : (zh() ? "未准备控制器" : "No controller");
+  pill.innerHTML = `
+    <span class="tok tok-ok" data-jump="robot">${curRobot().name}</span>
+    <span class="sep">·</span>
+    <span class="tok ${state.sceneDirty ? 'tok-warn' : ''}" data-jump="scene">${sceneText}</span>
+    <span class="sep">·</span>
+    <span class="tok ${state.taskPrepared ? 'tok-ok' : 'tok-next'}" data-jump="task">${ctrlText}</span>
+  `;
+  pill.querySelectorAll(".tok").forEach(el => { el.onclick = () => { state.page = el.dataset.jump; renderAll(); }; });
+
+  cta.className = "btn-primary";
+  cta.disabled = false; cta.title = "";
+  if (state.page === "robot") {
+    cta.textContent = zh() ? "进入场景 →" : "Continue to Scene →";
+    cta.onclick = () => { state.page = "scene"; renderAll(); };
+  } else if (state.page === "scene") {
+    cta.textContent = state.sceneMode === "empty"
+      ? (zh() ? "使用默认房间 → 任务" : "Use Default Room → Task")
+      : (state.sceneDirty ? (zh() ? "保存并绑定任务 →" : "Save & Bind Task →") : (zh() ? "创建绑定任务 →" : "Create Bound Task →"));
+    cta.onclick = () => {
+      if (state.sceneMode !== "empty" && state.sceneDirty) { state.sceneDirty = false; state.sceneSavedRev++; }
+      state.page = "task"; renderAll();
+    };
+  } else if (state.page === "task") {
+    cta.textContent = zh() ? "前往运行 →" : "Open Run →";
+    cta.disabled = !state.taskPrepared;
+    cta.onclick = state.taskPrepared ? () => { state.page = "run"; renderAll(); } : null;
+  } else if (state.page === "run") {
+    if (state.submode.run === "experiments") {
+      cta.className = "btn-tool";
+      cta.textContent = zh() ? "查看队列证据 →" : "Inspect Evidence →";
+      cta.disabled = false;
+      cta.onclick = () => { state.page = "evidence"; state.submode.evidence = "compare"; state.runCount = Math.max(1, state.runCount); renderAll(); };
+    } else if (state.simRunning) {
+      cta.textContent = zh() ? `● 仿真运行中 (${Math.round(state.simTick/1420*100)}%)` : `● Running (${Math.round(state.simTick/1420*100)}%)`;
+      cta.disabled = true;
+      cta.onclick = null;
+    } else {
+      cta.textContent = state.runCount > 0 ? (zh() ? "查看证据 →" : "Inspect Evidence →") : (zh() ? "开始仿真" : "Start Simulation");
+      cta.disabled = state.runCount === 0 && !state.taskPrepared;
+      cta.onclick = state.runCount > 0 ? () => { state.page = "evidence"; renderAll(); } : () => { state.simRunning = true; state.simTick = 640; renderAll(); };
+    }
+  } else {
+    cta.textContent = zh() ? "导出 LeRobot 数据集" : "Export Episode";
+    cta.disabled = state.runCount === 0;
+    if (state.lastVerdict === "failed") cta.className = "btn-tool";
+  }
+}
+
+/* Dedicated Local Agent Onboarding Page (Hagency Desktop model) */
+function renderOnboardingPage() {
+  const rt = curRuntime();
+  const effortLabel = (e) => {
+    const mapZh = { low: "低", medium: "中（默认）", high: "高", xhigh: "极高" };
+    if (zh()) return mapZh[e] || e;
+    return e.charAt(0).toUpperCase() + e.slice(1) + (e === "medium" ? " (default)" : "");
+  };
+  return `
+    <div class="page-scroll">
+      <div class="onboard-wrap">
+        <div class="onboard-banner">
+          <div>
+            <div style="font-size:15.5px;font-weight:700;margin-bottom:5px">${zh() ? "连接本机智能体" : "Connect a Local Agent on This Device"}</div>
+            <div class="muted">${zh()
+              ? "AISLE Studio 不保存账号或 API 密钥。直接连接本机已安装的本地智能体，并配置模型、推理强度与安全边界。"
+              : "AISLE Studio never stores your credentials. Connect an existing local agent installed on this device, then choose its model, reasoning effort, and safety policy."}</div>
+          </div>
+          <span class="chip ${state.agentConnected ? 'ok' : ''}" style="white-space:nowrap">
+            ${state.agentConnected ? (zh() ? "✓ 已连接本地账号" : "✓ Local account connected") : (zh() ? "○ 离线可用 · 可选连接" : "○ Optional · Studio works offline")}
+          </span>
+        </div>
+
+        <section class="card card-pad">
+          <div class="card-title">
+            <span>${zh() ? "1. 选择本地智能体运行时与账号" : "1. Local Agent Runtime & Account"}</span>
+            <span class="small-muted">${zh() ? "本机已有登录态" : "Uses your local sign-in"}</span>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="obRuntime">${zh() ? "本地智能体运行时" : "Local agent runtime"}</label>
+            <select id="obRuntime" class="select-ctrl">
+              <option value="codex" ${state.agentRuntime==='codex'?'selected':''}>Codex (OpenAI Codex CLI)</option>
+              <option value="claude" ${state.agentRuntime==='claude'?'selected':''}>Claude Code (Anthropic CLI)</option>
+              <option value="octos" ${state.agentRuntime==='octos'?'selected':''}>Octos (${zh() ? "本地配置档案" : "Local Octos Profiles"})</option>
+            </select>
+          </div>
+
+          <div class="account-box ${state.agentConnected ? 'connected' : 'offline'}">
+            <div style="display:flex;flex-direction:column;gap:3px">
+              <strong style="font-size:12.5px;color:${state.agentConnected ? 'var(--ok)' : 'var(--ink)'}">
+                ${state.agentConnected
+                  ? `✓ ${zh() ? rt.zhCliStatus : rt.cliStatus}`
+                  : (zh() ? `尚未连接 ${rt.label}（可随时离线使用 Studio）` : `Local ${rt.label} account not connected yet`)}
+              </strong>
+              <span class="small-muted">${state.agentConnected
+                ? (zh() ? rt.zhConnectedSub : rt.connectedSub)
+                : (zh() ? rt.zhSigninHint : rt.signinHint)}</span>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0">
+              ${!state.agentConnected ? `<button class="btn-primary" id="btnConnectLocal">${zh() ? "连接我的本地账号" : "Connect my local account"}</button>` : ''}
+              <button class="btn-tool" id="btnCheckLocal">${zh() ? "检查本地账号" : "Check local account"}</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card card-pad">
+          <div class="card-title">
+            <span>${zh() ? "2. 模型、推理深度与安全策略" : "2. Model, Reasoning Effort & Safety Policy"}</span>
+            <button class="btn-tool" id="btnRefreshModels" style="height:26px;font-size:11px">${zh() ? "刷新可用模型" : "Refresh available models"}</button>
+          </div>
+
+          <div class="onboard-grid">
+            <div class="field-group">
+              <label class="field-label" for="obModel">${zh() ? "本地模型或 Octos 配置档案" : "Local model or Octos profile"}</label>
+              <select id="obModel" class="select-ctrl" ${!state.agentConnected ? 'disabled' : ''}>
+                ${rt.models.map(m => `<option value="${m.id}" ${state.agentModel===m.id?'selected':''}>${zh() ? m.zhLabel : m.label}</option>`).join("")}
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="obEffort">${zh() ? "推理深度" : "Reasoning effort"}</label>
+              <select id="obEffort" class="select-ctrl" ${!state.agentConnected ? 'disabled' : ''}>
+                ${rt.efforts.map(e => `<option value="${e}" ${state.agentEffort===e?'selected':''}>${effortLabel(e)}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="obPolicy">${zh() ? "工具修改与审批策略" : "Tool mutation & approval policy"}</label>
+            <select id="obPolicy" class="select-ctrl">
+              <option value="preview" ${state.agentPolicy==='preview'?'selected':''}>${zh() ? "先预览变更再应用 · 硬件预检与发布签署必须人工审批（推荐）" : "Preview draft edits first · Ask operator on hardware/release (Recommended)"}</option>
+              <option value="auto" ${state.agentPolicy==='auto'?'selected':''}>${zh() ? "草稿变更自动应用（支持一键撤销）· 硬件与签署仍需审批" : "Auto-apply draft edits (+1-click Undo) · Ask operator on hardware/release"}</option>
+              <option value="readonly" ${state.agentPolicy==='readonly'?'selected':''}>${zh() ? "仅只读顾问模式（禁止修改场景或任务）" : "Read-only advisor (inspect & diagnose only)"}</option>
+            </select>
+          </div>
+
+          <!-- Collapsible Advanced Settings (exact Hagency Desktop pattern) -->
+          <div>
+            <button class="disclosure-btn" id="btnAdvToggle">${state.agentAdvancedOpen ? '▾' : '▸'} ${zh() ? "高级设置" : "Advanced settings"}</button>
+            ${state.agentAdvancedOpen ? `
+              <div class="advanced-box" style="margin-top:6px">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                  <div>
+                    <div style="font-size:12px;font-weight:600">${zh() ? "本地账号连接" : "Local account connection"}</div>
+                    <div class="small-muted">${zh() ? "在此断开连接不会退出你本机 CLI 的登录状态。" : "Disconnecting here keeps your local runtime signed in."}</div>
+                  </div>
+                  <button class="btn-tool" id="btnDisconnectLocal" ${!state.agentConnected ? 'disabled' : ''}>${zh() ? "断开本地账号" : "Disconnect local account"}</button>
+                </div>
+                <div class="field-group">
+                  <label class="field-label">${zh() ? "本机智能体工作目录" : "Agent workspace on this device"}</label>
+                  <input class="text-ctrl" id="obWorkspace" value="${state.agentWorkspace}" placeholder="${zh() ? '自动：为当前 Studio 项目分配独立隔离目录' : 'Automatic: private workspace for this Studio project'}" />
+                </div>
+                <div class="kv-grid">
+                  <span class="small-muted">${zh() ? "通信协议" : "Transport"}</span><div class="kv-val">${rt.proto}</div>
+                  <span class="small-muted">${zh() ? "安全通道" : "Tool bridge"}</span><div class="kv-val">aisle-studio --mcp-bridge (${zh() ? "令牌仅经进程环境传递" : "capability token in spawn env only"})</div>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;padding-top:10px;border-top:1px solid var(--card-border)">
+            <span class="small-muted">${zh() ? "保存后，Studio 智能体面板将自动使用此配置。" : "Saved profile is used automatically in the Studio Agent panel."}</span>
+            <div style="display:flex;gap:8px">
+              <button class="btn-tool" id="btnCancelOnboard">${zh() ? "取消" : "Cancel"}</button>
+              <button class="btn-primary" id="btnSaveOnboard" ${!state.agentConnected ? 'disabled' : ''}>${zh() ? "保存本地智能体配置" : "Save local agent profile"}</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  `;
+}
+
+function overlayPillsHtml() {
+  return `
+    <button class="overlay-btn ${state.overlays.axes ? 'on' : ''}" data-ov="axes">${zh() ? "XYZ 坐标轴" : "XYZ Axes"}</button>
+    <button class="overlay-btn ${state.overlays.colliders ? 'on' : ''}" data-ov="colliders">${zh() ? "碰撞体" : "Colliders"}</button>
+    <button class="overlay-btn ${state.overlays.fov ? 'on' : ''}" data-ov="fov">${zh() ? "相机视锥" : "Camera FOV"}</button>
+  `;
+}
+
+/* Stage 1 (Robot): Spacious 2-Column Layout (Wide 3D URDF + Consolidated Tabbed Rail: Setup | Joints FK | Cameras) */
+function renderRobotPage() {
+  const r = curRobot();
+  const rDofs = zh() ? r.zhDofs : r.dofs;
+  const rReach = zh() ? r.zhReach : r.reach;
+  const rCams = zh() ? r.zhCams : r.cams;
+  const rBadge = zh() ? r.zhBadge : r.badge;
+
+  let railContent = "";
+  if (state.robotInspectorTab === "setup") {
+    railContent = `
+      <div class="card-title">${zh() ? "机器人配置" : "Robot Setup"} <span class="chip ok">✓ ${zh() ? "就绪" : "Ready"}</span></div>
+
+      <div class="field-group">
+        <label class="field-label" for="robotSelect">
+          <span>${zh() ? "机器人型号" : "Robot model"}</span>
+          <span class="small-muted">6 ${zh() ? "款可用" : "available"}</span>
+        </label>
+        <select id="robotSelect" class="select-ctrl">
+          ${Object.entries(ROBOTS).map(([k, v]) => `<option value="${k}" ${state.robot===k?'selected':''}>${zh() ? v.zhOption : v.option}</option>`).join("")}
+          <option value="__import__">+ ${zh() ? "导入自定义 URDF / MJCF 模型…" : "Import custom URDF / MJCF…"}</option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="fixtureSelect">${zh() ? "仿真夹具与控制模式" : "Simulation fixture"}</label>
+        <select id="fixtureSelect" class="select-ctrl compact">
+          <option value="standard" ${state.fixture==='standard'?'selected':''}>${zh() ? "标准位置控制" : "Standard position control"}</option>
+          <option value="compliant" ${state.fixture==='compliant'?'selected':''}>${zh() ? "柔顺力矩限制" : "Compliant torque-limited"}</option>
+          <option value="floating" ${state.fixture==='floating'?'selected':''}>${zh() ? "浮动基座站立测试" : "Floating-base standing"}</option>
+          <option value="impact" ${state.fixture==='impact'?'selected':''}>${zh() ? "有界冲击抗扰测试" : "Bounded-impact disturbance"}</option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="camProfileSelect">${zh() ? "机载视觉渲染档案" : "Onboard camera rendering"}</label>
+        <select id="camProfileSelect" class="select-ctrl compact">
+          <option value="original" ${state.cameraProfile==='original'?'selected':''}>${zh() ? "原始 PBR 光学" : "Original PBR optics"}</option>
+          <option value="compact" ${state.cameraProfile==='compact'?'selected':''}>${zh() ? "轻量紧凑版 · 批量加速" : "Compact v1 (fast batch)"}</option>
+          <option value="none" ${state.cameraProfile==='none'?'selected':''}>${zh() ? "仅编码器（无 RGB）" : "Encoders only (no RGB)"}</option>
+        </select>
+      </div>
+
+      <div class="section-lbl" style="margin-top:4px">${zh() ? "运动学摘要" : "Kinematics Summary"}</div>
+      <div class="kv-grid">
+        <span class="small-muted">${zh() ? "自由度" : "DOFs"}</span><div class="kv-val">${rDofs}</div>
+        <span class="small-muted">${zh() ? "工作空间" : "Reach"}</span><div class="kv-val">${rReach}</div>
+        <span class="small-muted">${zh() ? "传感" : "Sensors"}</span><div class="kv-val">${rCams}</div>
+      </div>
+      <div class="chip-row">
+        <span class="chip ok">✓ ${zh() ? "URDF 已验证" : "URDF verified"}</span>
+        <span class="chip teal">${rBadge}</span>
+      </div>
+
+      <div style="margin-top:auto;display:flex;flex-direction:column;gap:7px;padding-top:10px;border-top:1px solid var(--card-border)">
+        <div class="small-muted">${zh() ? "步骤 1 已就绪。可继续进入场景，或跳过场景直接运行离线参考任务。" : "Step 1 is ready. Continue to Scene or skip straight to Task for a quick reference run."}</div>
+        <button class="btn-tool" id="btnSkipToTask" style="justify-content:center">${zh() ? "跳过场景 · 直接体验参考任务 →" : "Skip Scene · Quick Reference Task →"}</button>
+      </div>
+    `;
+  } else if (state.robotInspectorTab === "joints") {
+    const rows = Object.entries(state.fkJoints).map(([name, j]) => {
+      const span = j.max - j.min;
+      const nearLimit = (j.val - j.min) / span < 0.06 || (j.max - j.val) / span < 0.06;
+      const step = j.unit === "m" ? "0.001" : "0.02";
+      const valFmt = j.unit === "m" ? `${j.val.toFixed(3)} m` : `${j.val >= 0 ? "+" : ""}${j.val.toFixed(2)} rad`;
+      return `
+        <div class="fk-row ${nearLimit ? 'near-limit' : ''}">
+          <div class="fk-head">
+            <span class="fk-name">${name}</span>
+            <span class="fk-val">${valFmt}</span>
+          </div>
+          <input type="range" class="fk-slider" data-fk="${name}" min="${j.min}" max="${j.max}" step="${step}" value="${j.val}" />
+          <div class="fk-bounds"><span>${j.min.toFixed(j.unit==='m'?3:2)} ${j.unit}</span><span>${j.max.toFixed(j.unit==='m'?3:2)} ${j.unit}</span></div>
+        </div>
+      `;
+    }).join("");
+    railContent = `
+      <div class="card-title"><span>${zh() ? "正运动学关节滑块 (FK)" : "Interactive FK Joint Sliders"}</span><span class="chip teal">URDF</span></div>
+      <div class="small-muted">${zh() ? "拖拽滑块可在 URDF 限位内实时驱动 3D 机械臂姿态。" : "Drag sliders to jog joints live within verified URDF position limits."}</div>
+      <div style="display:flex;flex-direction:column;gap:7px">${rows}</div>
+      <div style="margin-top:auto;display:flex;gap:6px;padding-top:10px;border-top:1px solid var(--card-border)">
+        <button class="btn-tool" id="btnResetFk" style="flex:1;justify-content:center">↺ ${zh() ? "恢复默认姿态" : "Reset Pose"}</button>
+      </div>
+    `;
+  } else {
+    railContent = `
+      <div class="card-title"><span>${zh() ? "机载相机标定与视角" : "Onboard Camera Mounts"}</span><span class="chip ok">✓ 3× RGB</span></div>
+      <div class="kv-grid">
+        <span class="small-muted">${zh() ? "头部" : "Head"}</span><div class="kv-val">640×480 · 82° · 0.70 px ✓</div>
+        <span class="small-muted">${zh() ? "左腕" : "L-Wrist"}</span><div class="kv-val">640×480 · 74° · 0.54 px ✓</div>
+        <span class="small-muted">${zh() ? "右腕" : "R-Wrist"}</span><div class="kv-val">640×480 · 74° · 0.61 px ✓</div>
+      </div>
+      <div class="section-lbl" style="margin-top:4px">${zh() ? "头部相机实时预览" : "Head RGB Live Preview"}</div>
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--card-border)">${onboardRgbPipSvg("head", 0, 290, 148)}</div>
+      <button class="btn-tool" style="margin-top:auto;justify-content:center">${zh() ? "导入相机标定 JSON…" : "Import camera survey JSON…"}</button>
+    `;
+  }
+
+  return `
+    <div class="page-pad">
+      <section class="card" style="flex:1;padding:12px">
+        <div class="card-title" style="margin-bottom:8px">
+          <span>${r.name} · ${zh() ? "URDF 3D 预览" : "URDF 3D Preview"}</span>
+          <span class="small-muted">${zh() ? "拖拽旋转 · 滚轮缩放" : "Drag to orbit · Scroll to zoom"}</span>
+        </div>
+        <div class="viewport-box">
+          <div class="viewport-hud-tl">
+            <span>${zh() ? "Nexus Metal · PBR 渲染视图" : "Nexus Metal · PBR Studio"}</span>
+            <span style="color:var(--teal)">● ${rDofs}</span>
+            <span style="color:#8C95A6">dt 2.0 ms · ${zh() ? "重力 -9.81 m/s²" : "g = -9.81 m/s²"}</span>
+          </div>
+          <div class="viewport-hud-tr">${overlayPillsHtml()}</div>
+          ${robotIllustrationSvg(r.kind)}
+        </div>
+      </section>
+
+      <section class="card" style="width:336px;min-width:304px">
+        <div class="inspector-tabs">
+          <button class="insp-tab ${state.robotInspectorTab==='setup'?'active':''}" data-rit="setup">${zh()?'配置':'Setup'}</button>
+          <button class="insp-tab ${state.robotInspectorTab==='joints'?'active':''}" data-rit="joints">${zh()?'关节 (FK)':'Joints (FK)'}</button>
+          <button class="insp-tab ${state.robotInspectorTab==='cameras'?'active':''}" data-rit="cameras">${zh()?'相机':'Cameras'}</button>
+        </div>
+        <div class="insp-body" style="gap:9px;padding:12px 14px">${railContent}</div>
+      </section>
+    </div>
+  `;
+}
+
+function robotIllustrationSvg(kind) {
+  const showAxes = state.overlays.axes;
+  const showCol = state.overlays.colliders;
+  const showFov = state.overlays.fov;
+  const axesSvg = showAxes ? `
+    <g transform="translate(88, 256)">
+      <line x1="0" y1="0" x2="48" y2="8" stroke="#FF453A" stroke-width="2.4" stroke-linecap="round"/>
+      <text x="53" y="12" fill="#FF453A" font-size="10.5" font-weight="700">+X</text>
+      <line x1="0" y1="0" x2="-30" y2="-16" stroke="#30D158" stroke-width="2.4" stroke-linecap="round"/>
+      <text x="-48" y="-17" fill="#30D158" font-size="10.5" font-weight="700">+Y</text>
+      <line x1="0" y1="0" x2="0" y2="-46" stroke="#0A84FF" stroke-width="2.4" stroke-linecap="round"/>
+      <text x="-6" y="-51" fill="#0A84FF" font-size="10.5" font-weight="700">+Z</text>
+      <circle cx="0" cy="0" r="3" fill="#EEF0F4"/>
+    </g>` : "";
+
+  if (kind === "nano") {
+    const lSh = state.fkJoints.left_shoulder_pitch.val;
+    const lEl = state.fkJoints.left_elbow_pitch.val;
+    const rSh = state.fkJoints.right_shoulder_pitch.val;
+    const grip = state.fkJoints.gripper_left_finger.val;
+
+    // Left (foreground orange) arm kinematics
+    const lsx = 278, lsy = 166;
+    const a1 = -1.15 + lSh * 0.75;
+    const lex = lsx + Math.cos(a1) * 76, ley = lsy + Math.sin(a1) * 76;
+    const a2 = a1 + (lEl - 0.65) * 0.72;
+    const lwx = lex + Math.cos(a2) * 68, lwy = ley + Math.sin(a2) * 68;
+    const gx = lwx + Math.cos(a2) * 24, gy = lwy + Math.sin(a2) * 24;
+    const gap = 5 + (grip / 0.042) * 10;
+    const nx = -Math.sin(a2), ny = Math.cos(a2);
+
+    // Right (background steel-blue) arm kinematics
+    const rsx = 200, rsy = 158;
+    const ra1 = -2.25 - rSh * 0.65;
+    const rex = rsx + Math.cos(ra1) * 66, rey = rsy + Math.sin(ra1) * 66;
+    const ra2 = ra1 - 0.78;
+    const rwx = rex + Math.cos(ra2) * 56, rwy = rey + Math.sin(ra2) * 56;
+
+    const fovSvg = showFov ? `
+      <polygon points="244,72 478,28 478,154" fill="rgba(50,213,200,0.10)" stroke="rgba(50,213,200,0.52)" stroke-dasharray="5 4" stroke-width="1.2"/>
+      <text x="404" y="38" fill="#32D5C8" font-size="9.5" font-weight="600">Head RGB · 82° FOV</text>
+      <polygon points="${lwx},${lwy} ${lwx+Math.cos(a2-0.38)*86},${lwy+Math.sin(a2-0.38)*86} ${lwx+Math.cos(a2+0.38)*86},${lwy+Math.sin(a2+0.38)*86}" fill="rgba(10,132,255,0.11)" stroke="rgba(10,132,255,0.55)" stroke-dasharray="4 3" stroke-width="1.1"/>
+    ` : "";
+    const colSvg = showCol ? `
+      <rect x="132" y="156" width="212" height="104" rx="8" fill="rgba(48,209,88,0.06)" stroke="#30D158" stroke-dasharray="5 3" stroke-width="1.3"/>
+      <rect x="210" y="56" width="58" height="102" rx="6" fill="rgba(48,209,88,0.05)" stroke="#30D158" stroke-dasharray="4 3" stroke-width="1.2"/>
+      <circle cx="${lwx}" cy="${lwy}" r="22" fill="rgba(255,159,10,0.08)" stroke="#FF9F0A" stroke-dasharray="3 3" stroke-width="1.2"/>
+    ` : "";
+
+    return `<svg viewBox="0 0 520 330" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <linearGradient id="bodyG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#D8DDE6"/><stop offset="100%" stop-color="#8A92A0"/></linearGradient>
+        <linearGradient id="armG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FF7A2F"/><stop offset="100%" stop-color="#C94B14"/></linearGradient>
+        <linearGradient id="armR" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6B83A8"/><stop offset="100%" stop-color="#445673"/></linearGradient>
+      </defs>
+      <ellipse cx="244" cy="272" rx="164" ry="28" fill="rgba(0,0,0,0.45)"/>
+      ${fovSvg}
+      <!-- Right arm (rear dual-arm link) -->
+      <path d="M ${rsx} ${rsy} L ${rex} ${rey} L ${rwx} ${rwy}" fill="none" stroke="url(#armR)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${rex}" cy="${rey}" r="8" fill="#23262E" stroke="#64B5FF" stroke-width="1.8"/>
+      <circle cx="${rwx}" cy="${rwy}" r="6" fill="#23262E" stroke="#32D5C8" stroke-width="1.6"/>
+      <!-- Mobile base + chassis -->
+      <path d="M148 184 L318 172 L334 248 L162 260 Z" fill="url(#bodyG)" stroke="#555C69" stroke-width="1.5"/>
+      <path d="M148 184 L318 172 L338 158 L170 168 Z" fill="#23262E" stroke="#454B58"/>
+      <!-- Wheels -->
+      <ellipse cx="188" cy="256" rx="16" ry="11" fill="#181A20" stroke="#4E5666" stroke-width="2"/>
+      <ellipse cx="302" cy="248" rx="16" ry="11" fill="#181A20" stroke="#4E5666" stroke-width="2"/>
+      <!-- Mast & Head Stereo/RGB -->
+      <rect x="226" y="84" width="26" height="90" rx="6" fill="#C9D0DB"/>
+      <rect x="218" y="64" width="44" height="24" rx="6" fill="#2A2E38" stroke="#0A84FF" stroke-width="1.6"/>
+      <circle cx="244" cy="76" r="5.5" fill="#32D5C8"/>
+      <!-- Left arm (foreground articulated via FK sliders) -->
+      <path d="M ${lsx} ${lsy} L ${lex} ${ley} L ${lwx} ${lwy}" fill="none" stroke="url(#armG)" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${lsx}" cy="${lsy}" r="11" fill="#23262E" stroke="#0A84FF" stroke-width="2.2"/>
+      <circle cx="${lex}" cy="${ley}" r="10" fill="#23262E" stroke="#FF9F0A" stroke-width="2.2"/>
+      <circle cx="${lwx}" cy="${lwy}" r="7.5" fill="#23262E" stroke="#32D5C8" stroke-width="2"/>
+      <!-- Parallel gripper fingers -->
+      <line x1="${lwx + nx*gap*0.5}" y1="${lwy + ny*gap*0.5}" x2="${gx + nx*gap}" y2="${gy + ny*gap}" stroke="#0A84FF" stroke-width="4" stroke-linecap="round"/>
+      <line x1="${lwx - nx*gap*0.5}" y1="${lwy - ny*gap*0.5}" x2="${gx - nx*gap}" y2="${gy - ny*gap}" stroke="#0A84FF" stroke-width="4" stroke-linecap="round"/>
+      ${colSvg}${axesSvg}
+    </svg>`;
+  }
+  if (kind === "arm") {
+    return `<svg viewBox="0 0 520 330" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+      <ellipse cx="260" cy="272" rx="130" ry="22" fill="rgba(0,0,0,0.45)"/>
+      <rect x="195" y="246" width="130" height="24" rx="6" fill="#2D323E" stroke="#505868"/>
+      <path d="M260 246 L260 162 L338 106 L390 138" fill="none" stroke="#C8D0DF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="260" cy="162" r="12" fill="#23262E" stroke="#0A84FF" stroke-width="2.5"/>
+      <circle cx="338" cy="106" r="10" fill="#23262E" stroke="#32D5C8" stroke-width="2.5"/>
+      <path d="M388 134 L414 126 M388 142 L414 150" stroke="#FF9F0A" stroke-width="4" stroke-linecap="round"/>
+      ${axesSvg}
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 520 330" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+    <ellipse cx="260" cy="282" rx="105" ry="18" fill="rgba(0,0,0,0.45)"/>
+    <rect x="236" y="48" width="48" height="32" rx="14" fill="#262A34" stroke="#32D5C8" stroke-width="1.5"/>
+    <rect x="224" y="88" width="72" height="76" rx="14" fill="#C7CEDB" stroke="#5A6270"/>
+    <path d="M224 104 L178 142 L166 188 M296 104 L342 142 L354 188" stroke="#8C95A6" stroke-width="14" stroke-linecap="round" fill="none"/>
+    <path d="M242 164 L234 222 L230 272 M278 164 L286 222 L290 272" stroke="#9AA3B4" stroke-width="16" stroke-linecap="round" fill="none"/>
+    <circle cx="224" cy="104" r="8" fill="#0A84FF"/>
+    ${axesSvg}
+  </svg>`;
+}
+
+function onboardRgbPipSvg(camera = "head", tick = 412, w = 196, h = 104) {
+  const isContact = tick >= 390 && tick <= 460;
+  if (camera === "lwrist" || camera === "rwrist") {
+    return `<svg viewBox="0 0 196 104" width="${w}" height="${h}" style="display:block;background:#14171D">
+      <rect width="196" height="104" fill="#181C24"/>
+      <polygon points="0,78 196,70 196,104 0,104" fill="#252A35"/>
+      <rect x="76" y="48" width="38" height="36" rx="4" fill="#FF5A52" stroke="#FF8D88" stroke-width="1.2"/>
+      <path d="M18 104 L46 66 L54 70 L32 104 Z" fill="#3B4354" stroke="#68738A"/>
+      <path d="M178 104 L150 66 L142 70 L164 104 Z" fill="#3B4354" stroke="#68738A"/>
+      <rect x="70" y="43" width="50" height="44" fill="none" stroke="#32D5C8" stroke-dasharray="3 2" stroke-width="1"/>
+      <text x="6" y="14" fill="#7EE79A" font-family="ui-monospace,monospace" font-size="8.5">${camera === 'lwrist' ? 'L-WRIST' : 'R-WRIST'} · 640×480</text>
+    </svg>`;
+  }
+  const shift = Math.min(26, (tick / 412) * 22);
+  return `<svg viewBox="0 0 196 104" width="${w}" height="${h}" style="display:block;background:#14171D">
+    <rect width="196" height="54" fill="#1B202A"/>
+    <rect y="54" width="196" height="50" fill="#232833"/>
+    <!-- Coffee table in perspective -->
+    <polygon points="${34 - shift*0.4},58 ${132 - shift*0.4},54 ${146 - shift*0.4},68 ${24 - shift*0.4},72" fill="#9A7856" stroke="#C09A74" stroke-width="1"/>
+    <line x1="${36 - shift*0.4}" y1="71" x2="${36 - shift*0.4}" y2="94" stroke="#75593E" stroke-width="2.5"/>
+    <line x1="${134 - shift*0.4}" y1="68" x2="${134 - shift*0.4}" y2="90" stroke="#75593E" stroke-width="2.5"/>
+    <!-- Chair 2 looming right -->
+    <rect x="${148 - shift*0.5}" y="34" width="32" height="44" rx="2" fill="#4E586E" stroke="${isContact ? '#FF9F0A' : '#6A758E'}" stroke-width="${isContact ? 1.8 : 1}"/>
+    <!-- Cubes -->
+    <rect x="${56 - shift*0.3}" y="78" width="11" height="11" rx="2" fill="#FF5A52"/>
+    <rect x="${86 - shift*0.3}" y="74" width="10" height="10" rx="2" fill="#3B9CFF"/>
+    <rect x="${108 - shift*0.3}" y="82" width="10" height="10" rx="2" fill="#34D372"/>
+    <text x="6" y="13" fill="#32D5C8" font-family="ui-monospace,monospace" font-size="8.5">HEAD RGB · t=${(tick*0.01).toFixed(2)}s</text>
+    ${isContact ? `<text x="116" y="13" fill="#FFC15E" font-family="ui-monospace,monospace" font-size="8.5" font-weight="700">⚠ CONTACT</text>` : ''}
+  </svg>`;
+}
+
+function sceneIsoSvg(opts = {}) {
+  const objs = opts.objectsOverride || state.objects;
+  const highlightSet = opts.highlightIds ? new Set(opts.highlightIds) : new Set([state.selectedObj]);
+  const collisionId = opts.collisionObj || null;
+  const showAxes = opts.forceAxes !== undefined ? opts.forceAxes : state.overlays.axes;
+  const showCol = opts.forceColliders !== undefined ? opts.forceColliders : state.overlays.colliders;
+  const showFov = opts.forceFov !== undefined ? opts.forceFov : state.overlays.fov;
+  const rp = opts.robotPose || { x: 0, y: 0, yaw: 0 };
+
+  const cx = 290, cy = 235, sx = 95, sy = 52;
+  const iso = (x, y, z = 0) => [cx + (x - y * 0.72) * sx, cy - (y * 0.52 + x * 0.28) * sy - z * 78];
+  const fl = [iso(-2.2, -1.6), iso(2.4, -1.6), iso(2.4, 1.6), iso(-2.2, 1.6)];
+  let grid = "";
+  for (let gx = -2; gx <= 2; gx += 0.5) {
+    const a = iso(gx, -1.6), b = iso(gx, 1.6);
+    grid += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>`;
+  }
+  for (let gy = -1.5; gy <= 1.5; gy += 0.5) {
+    const a = iso(-2.2, gy), b = iso(2.4, gy);
+    grid += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>`;
+  }
+
+  // World XYZ coordinate axes at origin
+  let worldAxes = "";
+  if (showAxes) {
+    const o0 = iso(-1.95, -0.45, 0), ox = iso(-1.42, -0.45, 0), oy = iso(-1.95, 0.12, 0), oz = iso(-1.95, -0.45, 0.52);
+    worldAxes = `
+      <line x1="${o0[0]}" y1="${o0[1]}" x2="${ox[0]}" y2="${ox[1]}" stroke="#FF453A" stroke-width="2.2" stroke-linecap="round"/>
+      <text x="${ox[0]+4}" y="${ox[1]+4}" fill="#FF453A" font-size="9.5" font-weight="700">+X</text>
+      <line x1="${o0[0]}" y1="${o0[1]}" x2="${oy[0]}" y2="${oy[1]}" stroke="#30D158" stroke-width="2.2" stroke-linecap="round"/>
+      <text x="${oy[0]-14}" y="${oy[1]-3}" fill="#30D158" font-size="9.5" font-weight="700">+Y</text>
+      <line x1="${o0[0]}" y1="${o0[1]}" x2="${oz[0]}" y2="${oz[1]}" stroke="#0A84FF" stroke-width="2.2" stroke-linecap="round"/>
+      <text x="${oz[0]-5}" y="${oz[1]-5}" fill="#0A84FF" font-size="9.5" font-weight="700">+Z</text>
+    `;
+  }
+
+  // Robot start pad + optional trajectory path + 3D translucent robot silhouette at current pose
+  const rStart = iso(0, 0, 0);
+  const r0 = iso(rp.x, rp.y, 0);
+  const rad = (rp.yaw || 0) * Math.PI / 180;
+  const rFwd = iso(rp.x + Math.cos(rad) * 0.52, rp.y + Math.sin(rad) * 0.52, 0);
+  const rHead = iso(rp.x, rp.y, 0.72);
+  const rBaseTop = iso(rp.x, rp.y, 0.28);
+  const rArmL = iso(rp.x + 0.24 * Math.cos(rad) - 0.14 * Math.sin(rad), rp.y + 0.24 * Math.sin(rad) + 0.14 * Math.cos(rad), 0.44);
+  const rArmR = iso(rp.x + 0.24 * Math.cos(rad) + 0.14 * Math.sin(rad), rp.y + 0.24 * Math.sin(rad) - 0.14 * Math.cos(rad), 0.44);
+
+  let trajSvg = "";
+  if (opts.trajectoryPath && opts.trajectoryPath.length > 1) {
+    const pts = opts.trajectoryPath.map(p => iso(p[0], p[1], 0.02).join(",")).join(" ");
+    trajSvg = `<polyline points="${pts}" fill="none" stroke="#32D5C8" stroke-width="2.2" stroke-dasharray="5 4" opacity="0.85"/>`;
+  }
+
+  let fovConeSvg = "";
+  if (showFov) {
+    const fL = iso(rp.x + 1.45, rp.y + 0.62, 0.12);
+    const fR = iso(rp.x + 1.45, rp.y - 0.62, 0.12);
+    fovConeSvg = `<polygon points="${rHead[0]},${rHead[1]} ${fL[0]},${fL[1]} ${fR[0]},${fR[1]}" fill="rgba(50,213,200,0.09)" stroke="rgba(50,213,200,0.45)" stroke-dasharray="4 3" stroke-width="1.1"/>`;
+  }
+
+  const robotSvg = `
+    <ellipse cx="${rStart[0]}" cy="${rStart[1]}" rx="94" ry="48" fill="rgba(50,213,200,0.05)" stroke="rgba(50,213,200,0.42)" stroke-dasharray="5 4" stroke-width="1.2"/>
+    ${trajSvg}${fovConeSvg}
+    <ellipse cx="${r0[0]}" cy="${r0[1]}" rx="26" ry="14" fill="rgba(50,213,200,0.22)" stroke="#32D5C8" stroke-width="1.8"/>
+    <line x1="${r0[0]}" y1="${r0[1]}" x2="${rFwd[0]}" y2="${rFwd[1]}" stroke="#32D5C8" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="${rFwd[0]}" cy="${rFwd[1]}" r="4" fill="#32D5C8"/>
+    <!-- 3D Translucent Robot Silhouette -->
+    <g opacity="0.88">
+      <ellipse cx="${rBaseTop[0]}" cy="${rBaseTop[1]}" rx="22" ry="12" fill="rgba(50,213,200,0.26)" stroke="#5CE6DB" stroke-width="1.3"/>
+      <line x1="${rBaseTop[0]}" y1="${rBaseTop[1]}" x2="${rHead[0]}" y2="${rHead[1]}" stroke="#72ECE2" stroke-width="5" stroke-linecap="round"/>
+      <rect x="${rHead[0]-10}" y="${rHead[1]-8}" width="20" height="11" rx="3" fill="rgba(10,132,255,0.42)" stroke="#7CC4FF" stroke-width="1.2"/>
+      <line x1="${rBaseTop[0]}" y1="${rBaseTop[1]-6}" x2="${rArmL[0]}" y2="${rArmL[1]}" stroke="#FF8F52" stroke-width="3.5" stroke-linecap="round"/>
+      <line x1="${rBaseTop[0]}" y1="${rBaseTop[1]-6}" x2="${rArmR[0]}" y2="${rArmR[1]}" stroke="#7CC4FF" stroke-width="3.5" stroke-linecap="round"/>
+    </g>
+    ${!opts.hideStartLabel ? `<text x="${rStart[0]-92}" y="${rStart[1]+46}" fill="#32D5C8" font-size="10.5" font-weight="600">${curRobot().name} start (0, 0, 0°)</text>` : ''}
+  `;
+
+  const pillLabel = (x, y, txt, color = "#EEF2F8") => {
+    const w = Math.max(46, txt.length * 6.2 + 10);
+    return `<g><rect x="${x - 5}" y="${y - 11}" width="${w}" height="15" rx="3.5" fill="rgba(20,22,28,0.84)" stroke="rgba(255,255,255,0.1)" stroke-width="0.7"/><text x="${x}" y="${y}" fill="${color}" font-size="10" font-weight="600">${txt}</text></g>`;
+  };
+
+  let objsSvg = "", labelsSvg = "", overlaySvg = "";
+  if (state.sceneMode !== "empty") {
+    const sorted = [...objs].sort((a, b) => (b.y - a.y) || (a.x - b.x));
+    sorted.forEach(o => {
+      const isSel = highlightSet.has(o.id);
+      const isCol = collisionId === o.id;
+      const stroke = isCol ? "#FF9F0A" : isSel ? "#0A84FF" : "#565E70";
+      const sw = (isSel || isCol) ? 2.4 : 1.2;
+      if (o.kind === "table") {
+        const hw = o.w / 2, hd = o.d / 2, h = o.h;
+        const tPts = [iso(o.x-hw, o.y-hd, h), iso(o.x+hw, o.y-hd, h), iso(o.x+hw, o.y+hd, h), iso(o.x-hw, o.y+hd, h)];
+        const bPts = [iso(o.x-hw, o.y-hd, 0), iso(o.x+hw, o.y-hd, 0), iso(o.x+hw, o.y+hd, 0), iso(o.x-hw, o.y+hd, 0)];
+        const legs = bPts.map((bp, idx) => `<line x1="${bp[0]}" y1="${bp[1]}" x2="${tPts[idx][0]}" y2="${tPts[idx][1]}" stroke="#8C6D4F" stroke-width="4"/>`).join("");
+        const colBox = showCol ? `<polygon points="${bPts.map(v=>v.join(',')).join(' ')}" fill="none" stroke="#30D158" stroke-dasharray="3 2" stroke-width="1"/>` : "";
+        const lbl = iso(o.x, o.y + hd + 0.24, h + 0.26);
+        objsSvg += `<g class="scene-obj" data-obj="${o.id}" style="cursor:pointer">${colBox}${legs}<polygon points="${tPts.map(v=>v.join(',')).join(' ')}" fill="#A6825E" fill-opacity="0.92" stroke="${stroke}" stroke-width="${sw}"/><polygon points="${tPts.map(v=>v.join(',')).join(' ')}" fill="${isSel ? 'rgba(10,132,255,0.28)' : 'rgba(10,132,255,0.14)'}" stroke="#64B5FF" stroke-dasharray="4 3" stroke-width="${isSel ? 1.8 : 1}"/></g>`;
+        if (!opts.compactLabels) labelsSvg += pillLabel(lbl[0] - 58, lbl[1], `${o.name} (tabletop)`, isSel ? "#7CC4FF" : "#F2F4F8");
+      } else if (o.kind === "chair") {
+        const hw = o.w / 2, hd = o.d / 2;
+        const seat = [iso(o.x-hw, o.y-hd, 0.42), iso(o.x+hw, o.y-hd, 0.42), iso(o.x+hw, o.y+hd, 0.42), iso(o.x-hw, o.y+hd, 0.42)];
+        const base = [iso(o.x-hw, o.y-hd, 0), iso(o.x+hw, o.y-hd, 0), iso(o.x+hw, o.y+hd, 0), iso(o.x-hw, o.y+hd, 0)];
+        const back = [iso(o.x-hw, o.y-hd, 0.42), iso(o.x+hw, o.y-hd, 0.42), iso(o.x+hw, o.y-hd, 0.80), iso(o.x-hw, o.y-hd, 0.80)];
+        const lblPos = o.id === "chair1" ? [seat[1][0] + 12, seat[1][1] + 8] : [back[2][0] - 28, back[2][1] - 12];
+        const colRing = isCol ? `<ellipse cx="${(seat[0][0]+seat[2][0])/2}" cy="${(base[0][1]+base[2][1])/2}" rx="38" ry="20" fill="rgba(255,159,10,0.18)" stroke="#FF9F0A" stroke-width="2" stroke-dasharray="4 3"/>` : "";
+        const colWire = showCol ? `<polygon points="${base.map(v=>v.join(',')).join(' ')}" fill="none" stroke="#30D158" stroke-dasharray="3 2" stroke-width="1"/>` : "";
+        objsSvg += `<g class="scene-obj" data-obj="${o.id}" style="cursor:pointer">${colRing}${colWire}${base.map((bp, i) => `<line x1="${bp[0]}" y1="${bp[1]}" x2="${seat[i][0]}" y2="${seat[i][1]}" stroke="#6E7688" stroke-width="3"/>`).join("")}<polygon points="${seat.map(v=>v.join(',')).join(' ')}" fill="#59647A" stroke="${stroke}" stroke-width="${sw}"/><polygon points="${back.map(v=>v.join(',')).join(' ')}" fill="#485266" stroke="${stroke}" stroke-width="${sw}"/></g>`;
+        if (!opts.compactLabels) labelsSvg += pillLabel(lblPos[0], lblPos[1], isCol ? `⚠ ${o.name} (contact)` : o.name, isCol ? "#FFC15E" : "#DDE3EE");
+      } else {
+        const cTop = iso(o.x, o.y, 0.12);
+        const off = o.id === "cube_r" ? [-26, -15] : o.id === "cube_g" ? [14, 18] : [-68, 18];
+        const selRing = isSel ? `<circle cx="${cTop[0]}" cy="${cTop[1]}" r="16" fill="rgba(10,132,255,0.16)" stroke="#0A84FF" stroke-width="2" stroke-dasharray="3 2"/>` : "";
+        const colWire = showCol ? `<rect x="${cTop[0]-12}" y="${cTop[1]-12}" width="24" height="24" fill="none" stroke="#30D158" stroke-dasharray="2 2" stroke-width="1"/>` : "";
+        objsSvg += `<g class="scene-obj" data-obj="${o.id}" style="cursor:pointer">${selRing}${colWire}<rect x="${cTop[0]-9}" y="${cTop[1]-9}" width="18" height="18" rx="3" fill="${o.color}" stroke="${isSel ? '#FFFFFF' : 'rgba(0,0,0,0.45)'}" stroke-width="${isSel ? 2.2 : 1}"/></g>`;
+        if (!opts.compactLabels) labelsSvg += pillLabel(cTop[0] + off[0], cTop[1] + off[1], o.name, isSel ? "#FFFFFF" : "#EEF2F8");
+      }
+    });
+    if (opts.showTransferArc) {
+      const cRed = objs.find(o => o.id === "cube_r");
+      const tbl = objs.find(o => o.id === "table1");
+      if (cRed && tbl) {
+        const p1 = iso(cRed.x, cRed.y, 0.16);
+        const p2 = iso(tbl.x, tbl.y, tbl.h + 0.04);
+        const midX = (p1[0] + p2[0]) / 2, midY = Math.min(p1[1], p2[1]) - 42;
+        overlaySvg += `<path d="M ${p1[0]} ${p1[1]} Q ${midX} ${midY} ${p2[0]} ${p2[1]}" fill="none" stroke="#32D5C8" stroke-width="2.2" stroke-dasharray="5 4"/><circle cx="${p2[0]}" cy="${p2[1]}" r="5" fill="#32D5C8"/>`;
+      }
+    }
+    if (opts.contactNormal) {
+      const cp = iso(opts.contactNormal.x, opts.contactNormal.y, 0.16);
+      const tip = iso(opts.contactNormal.x - 0.36, opts.contactNormal.y - 0.12, 0.34);
+      overlaySvg += `
+        <circle cx="${cp[0]}" cy="${cp[1]}" r="7" fill="rgba(255,69,58,0.38)" stroke="#FF453A" stroke-width="2"/>
+        <line x1="${cp[0]}" y1="${cp[1]}" x2="${tip[0]}" y2="${tip[1]}" stroke="#FF9F0A" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="${tip[0]}" cy="${tip[1]}" r="3.5" fill="#FF9F0A"/>
+        ${!opts.compactLabels ? pillLabel(tip[0] - 42, tip[1] - 6, "48 N contact", "#FFC15E") : ""}
+      `;
+    }
+  }
+  return `<svg viewBox="0 0 640 430" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+    <polygon points="${fl.map(p=>p.join(',')).join(' ')}" fill="#1D2027" stroke="#363B47" stroke-width="1.5"/>
+    ${grid}${worldAxes}${robotSvg}${objsSvg}${overlaySvg}${labelsSvg}
+  </svg>`;
+}
+
+function renderScenePage() {
+  if (state.submode.scene === "photos") {
+    return `<div class="page-pad"><section class="card card-pad" style="flex:1">
+      <div class="card-title"><span>${zh() ? "房间照片与资产提取" : "Room Photos & Asset Extraction"}</span><button class="btn-primary" style="height:28px;font-size:11.5px">${zh() ? "导入照片…" : "Import photos…"}</button></div>
+      <div class="viewport-box" style="flex-direction:column;gap:10px;padding:24px;text-align:center"><div style="font-size:28px;opacity:0.75">📷</div><strong style="color:#EEF0F4">${zh() ? "拖入房间照片或让智能体批量提取物理资产" : "Drop room photos or ask Agent to batch-extract physical assets"}</strong></div>
+    </section></div>`;
+  }
+  const sel = state.objects.find(o => o.id === state.selectedObj) || state.objects[0];
+  const starterOverlay = state.sceneMode === "empty" ? `
+    <div class="starter-overlay"><div class="starter-card">
+      <div><div style="font-size:15px;font-weight:700;margin-bottom:4px">${zh() ? "从哪里开始构建仿真环境？" : "How would you like to start this scene?"}</div>
+      <div class="small-muted">${zh() ? "场景对于内置参考任务是可选的；若需自定义房间，可直接让智能体搭建并持续优化布局。" : "A custom scene is optional for built-in reference tasks. For custom rooms, ask the agent to build and iteratively optimize the layout."}</div></div>
+      <div class="starter-grid">
+        <button class="starter-opt featured" id="stAskAgent"><strong>✦ ${zh() ? "让智能体搭建并优化房间" : "Ask Agent to Build & Optimize Room"}</strong><span>${zh() ? "用自然语言描述家具、目标物体与机器人位置；智能体自动创建资产、检查碰撞并迭代调整。" : "Describe furniture, cubes, and clearances — the agent creates assets, checks collisions, and refines poses live."}</span></button>
+        <button class="starter-opt" id="stStarter"><strong>🏠 ${zh() ? "加载示例客厅" : "Load Starter Living Room"}</strong><span>${zh() ? "含茶几、两把椅子、3 个方块与已注册起点。" : "Coffee table, 2 chairs, 3 cubes & robot start pad."}</span></button>
+        <button class="starter-opt" id="stPhotos"><strong>📷 ${zh() ? "从房间照片重建" : "Build from Room Photos"}</strong><span>${zh() ? "导入真实房间照片并标定尺寸与碰撞体。" : "Import real photos and extract measured assets."}</span></button>
+        <button class="starter-opt" id="stBlank"><strong>⊞ ${zh() ? "进入空白 3D 网格" : "Start Blank 3D Grid"}</strong><span>${zh() ? "手动拖放资产或进行多边形建模。" : "Manual drag-and-drop & native mesh modeling."}</span></button>
+        <button class="starter-opt" id="stSkip"><strong>→ ${zh() ? "跳过 · 使用默认房间" : "Skip — Use Built-in Room"}</strong><span>${zh() ? "直接前往步骤 3 运行参考任务。" : "Jump directly to Step 3 (Task) with default room."}</span></button>
+      </div>
+    </div></div>` : "";
+
+  let inspBody = "";
+  if (state.sceneInspectorTab === "object") {
+    if (state.sceneMode === "empty" || !sel) {
+      inspBody = `
+        <div class="section-lbl">${zh() ? "当前选中物体" : "Selected Object"}</div>
+        <div class="small-muted" style="padding:10px 2px">${zh() ? "暂无选中物体。请先加载示例房间、让智能体生成布局，或切换到「资产」标签放置物体。" : "No object selected. Build or load a scene, or switch to the Assets tab to place objects."}</div>
+      `;
+    } else {
+      inspBody = `
+        <div class="card-title"><span>${sel.name}</span><span class="small-muted" style="font-family:var(--mono)">${sel.id}</span></div>
+        <div class="section-lbl">${zh() ? "位置 (m)" : "Location (m)"}</div>
+        <div class="triplet-grid">
+          <div class="triplet-cell"><span class="ax ax-x">X</span><span>${sel.x.toFixed(2)}</span></div>
+          <div class="triplet-cell"><span class="ax ax-y">Y</span><span>${sel.y.toFixed(2)}</span></div>
+          <div class="triplet-cell"><span class="ax ax-z">Z</span><span>${(sel.z||0).toFixed(2)}</span></div>
+        </div>
+        <div class="section-lbl">${zh() ? "旋转 (°)" : "Rotation (°)"}</div>
+        <div class="triplet-grid">
+          <div class="triplet-cell"><span class="ax ax-x">R</span><span>${(sel.roll||0).toFixed(0)}°</span></div>
+          <div class="triplet-cell"><span class="ax ax-y">P</span><span>${(sel.pitch||0).toFixed(0)}°</span></div>
+          <div class="triplet-cell"><span class="ax ax-z">Y</span><span>${sel.yaw.toFixed(0)}°</span></div>
+        </div>
+        <div class="section-lbl">${zh() ? "尺寸与物理属性" : "Size & Physics"}</div>
+        <div class="kv-grid">
+          <span class="small-muted">${zh() ? "尺寸" : "Size"}</span><div class="kv-val">${sel.w.toFixed(2)} × ${sel.d.toFixed(2)} × ${sel.h.toFixed(2)} m</div>
+          <span class="small-muted">${zh() ? "质量" : "Mass"}</span><div class="kv-val">${sel.mass ? `${sel.mass.toFixed(2)} kg` : (zh() ? "静态固定" : "Static (fixed)")}</div>
+          <span class="small-muted">${zh() ? "摩擦 / 弹" : "Fric / Rest"}</span><div class="kv-val">μ=${sel.friction.toFixed(2)} · e=${sel.restitution.toFixed(2)}</div>
+          <span class="small-muted">${zh() ? "碰撞体" : "Colliders"}</span><div class="kv-val">${sel.colliders} ${zh() ? "个包围盒" : (sel.colliders === 1 ? "box" : "boxes")}</div>
+        </div>
+        <div class="chip-row">${sel.surface ? `<span class="chip accent">${zh() ? "平面" : "Surface"}: ${sel.surface}</span>` : ''}${sel.graspable ? `<span class="chip ok">${zh() ? "可抓取 · 可移动" : "Graspable · Movable"}</span>` : `<span class="chip">${zh() ? "固定障碍物" : "Fixed obstacle"}</span>`}</div>
+        <div style="margin-top:auto;padding-top:6px;border-top:1px solid var(--card-border);display:flex;gap:6px">
+          <button class="btn-tool" id="btnResetEmpty" style="flex:1;justify-content:center;font-size:10.5px">${zh() ? "清空场景" : "Clear scene"}</button>
+        </div>
+      `;
+    }
+  } else if (state.sceneInspectorTab === "room") {
+    inspBody = `
+      <div class="section-lbl">${zh() ? "房间与机器人注册" : "Room & Robot Registration"}</div>
+      <div class="kv-grid">
+        <span class="small-muted">${zh() ? "房间" : "Room"}</span><div class="kv-val">6.00 × 4.00 m</div>
+        <span class="small-muted">${zh() ? "机器人" : "Robot"}</span><div class="kv-val">0.00, 0.00 m · 0°</div>
+        <span class="small-muted">${zh() ? "摩擦系数" : "Friction"}</span><div class="kv-val">0.60 (${zh() ? "默认" : "default"})</div>
+      </div>
+    `;
+  } else {
+    inspBody = `<div class="section-lbl">${zh() ? "项目资产库" : "Project Asset Catalog"}</div>
+      <div class="outliner-row"><span>Coffee table · v1</span><span class="chip accent" style="font-size:9.5px">tabletop</span></div>
+      <div class="outliner-row"><span>Chair · v1</span><span class="small-muted">${zh() ? "固定" : "fixed"}</span></div>
+      <div class="outliner-row"><span>Graspable cube · v1</span><span class="chip ok" style="font-size:9.5px">${zh() ? "可抓" : "grasp"}</span></div>`;
+  }
+
+  return `
+    <div class="scene-shell">
+      <div class="scene-toolbar">
+        <span class="doc-pill">📁 ${state.sceneMode === 'empty' ? (zh() ? '未命名房间' : 'Untitled room') : `${zh() ? '客厅' : 'Living room'} · r${state.sceneSavedRev}`}${state.sceneDirty ? ' •' : ''}</span>
+        <span class="menu-item">${zh() ? "文件" : "File"}</span><span class="menu-item">${zh() ? "物体模式 ▾" : "Object Mode ▾"}</span><span class="menu-item">${zh() ? "添加" : "Add"}</span><span class="menu-item">${zh() ? "视图" : "View"}</span>
+        <span style="flex:1"></span>
+        <span class="chip ok" style="font-size:10.5px">✓ ${zh() ? `0 问题 · ${state.sceneMode === 'empty' ? 0 : state.objects.length} 个物体` : `0 issues · ${state.sceneMode === 'empty' ? 0 : state.objects.length} objects`}</span>
+      </div>
+      <div class="scene-main">
+        <div class="scene-canvas-wrap">
+          <div class="tool-shelf"><button class="shelf-btn active">↖</button><button class="shelf-btn">✥</button><button class="shelf-btn">↻</button><button class="shelf-btn">⤢</button></div>
+          <div class="viewport-hud-tl" style="left:52px"><span>${zh() ? "等轴测视图 · 0.5 m 网格" : "User Isometric · Metric Grid (0.5 m)"}</span><span>${state.sceneMode === 'empty' ? (zh() ? '0 个物体 · 已显示机器人起点' : '0 objects · Robot footprint visible') : (zh() ? `${state.objects.length} 个物体 · 已与智能体实时同步` : `${state.objects.length} objects · Synced with Studio Agent`)}</span></div>
+          <div class="viewport-hud-tr">${overlayPillsHtml()}${state.sceneMode !== 'empty' ? `<span class="hud-pill ok">✓ ${zh() ? '可达' : 'Reachable'}</span>` : ''}</div>
+          ${sceneIsoSvg()}${starterOverlay}
+        </div>
+        <div class="scene-inspector" style="width:264px">
+          <div class="outliner-list" style="max-height:36%">
+            <div class="section-lbl" style="margin:2px 6px 4px">${zh() ? "场景大纲" : "Outliner"}</div>
+            ${state.sceneMode === 'empty' ? `<div class="small-muted" style="padding:8px">${zh() ? "0 个物体" : "0 objects"}</div>` : state.objects.map(o => `<div class="outliner-row ${state.selectedObj === o.id ? 'selected' : ''}" data-obj="${o.id}"><span>${o.kind === 'cube' ? '◼' : '▢'} ${o.name}</span><span class="small-muted">${o.x.toFixed(2)}, ${o.y.toFixed(2)}</span></div>`).join("")}
+          </div>
+          <div class="inspector-tabs">
+            <button class="insp-tab ${state.sceneInspectorTab==='object'?'active':''}" data-sit="object">${zh()?'物体':'Object'}</button>
+            <button class="insp-tab ${state.sceneInspectorTab==='assets'?'active':''}" data-sit="assets">${zh()?'资产':'Assets'}</button>
+            <button class="insp-tab ${state.sceneInspectorTab==='room'?'active':''}" data-sit="room">${zh()?'房间与物理':'Room & Physics'}</button>
+          </div>
+          <div class="insp-body" style="gap:6px">${inspBody}</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderTaskPage() {
+  return `
+    <div class="page-pad" style="flex-direction:column">
+      <div class="card" style="padding:10px 14px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span class="chip ${state.sceneMode !== 'empty' ? 'ok' : 'accent'}">${state.sceneMode !== 'empty' ? `✓ ${zh()?'已绑定场景':'Bound scene'}: ${zh()?'客厅':'Living room'} r${state.sceneSavedRev}` : `○ ${zh()?'使用内置参考场景':'Built-in reference scene'}`}</span>
+          <span class="muted">${zh() ? "抓取目标：" : "Grasp: "}<strong>Red cube</strong> → ${zh() ? "放置平面：" : "Surface: "}<strong>Coffee table / tabletop</strong></span>
+        </div>
+        <button class="btn-tool">${zh() ? "修改绑定目标…" : "Edit binding…"}</button>
+      </div>
+      <div style="flex:1;min-height:0;display:flex;gap:12px">
+        <section class="card card-pad" style="width:368px;min-width:296px">
+          <div class="card-title">${zh() ? "任务指令与控制器编排" : "Task Instruction & Controller"}</div>
+          <textarea style="height:74px;background:var(--input-bg);border:1px solid var(--card-border);border-radius:6px;padding:9px;color:var(--ink);font-family:var(--font);font-size:12px;resize:none">${zh() ? "从地面拾取 Red cube，并平稳放置到 Coffee table 桌面。" : "Pick up the Red cube from the floor and place it cleanly on the Coffee table tabletop."}</textarea>
+          <div class="field-group">
+            <label class="field-label" for="taskPerc">${zh() ? "感知输入" : "Perception inputs"}</label>
+            <select id="taskPerc" class="select-ctrl compact">
+              <option value="onboard_rgb" ${state.taskPerception==='onboard_rgb'?'selected':''}>${zh() ? "机载 3 路 RGB + 关节编码器" : "Onboard 3× RGB + Joint Encoders"}</option>
+              <option value="encoders_imu" ${state.taskPerception==='encoders_imu'?'selected':''}>${zh() ? "关节编码器 + 机身 IMU" : "Joint Encoders + Torso IMU"}</option>
+              <option value="fixed_cam" ${state.taskPerception==='fixed_cam'?'selected':''}>${zh() ? "房间固定相机 + 编码器" : "Fixed Room Camera + Encoders"}</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="taskBack">${zh() ? "执行后端 / 技能包" : "Execution backend / Skill"}</label>
+            <select id="taskBack" class="select-ctrl compact">
+              <option value="direct_aisle" ${state.taskBackend==='direct_aisle'?'selected':''}>${zh() ? "AISLE 原生控制器" : "Direct AISLE controller"}</option>
+              <option value="skill_transfer" ${state.taskBackend==='skill_transfer'?'selected':''}>Octos skill · nano-table-transfer v1.2</option>
+              <option value="skill_stand" ${state.taskBackend==='skill_stand'?'selected':''}>Octos skill · g1-standing-reach v1.0</option>
+            </select>
+          </div>
+          <button class="${state.taskPrepared ? 'btn-tool' : 'btn-primary'}" id="btnPrepareNow" style="height:36px;justify-content:center;margin-top:4px">${state.taskPrepared ? (zh() ? "↻ 重新生成控制器" : "↻ Regenerate Controller") : (zh() ? "✦ 准备控制器" : "✦ Prepare Controller")}</button>
+          ${state.taskPrepared ? `<div style="padding:10px;border-radius:7px;background:var(--ok-soft);border:1px solid rgba(48,209,88,0.35);font-size:11.5px;color:var(--ok)"><strong>✓ ${zh() ? "控制器 rev 1 已与当前场景匹配" : "Controller rev 1 matches active scene"}</strong><div style="color:var(--ink-soft);margin-top:3px">table-transfer · Red cube → tabletop · rev 1</div></div>` : ''}
+        </section>
+        <section class="card" style="flex:1;padding:12px">
+          <div class="card-title" style="margin-bottom:8px"><span>${zh() ? "任务目标预览（高亮抓取与放置目标）" : "Bound Scene & Target Preview"}</span><span class="chip teal">${curRobot().name}</span></div>
+          <div class="viewport-box">${sceneIsoSvg({ highlightIds: ["cube_r", "table1"], showTransferArc: true })}</div>
+        </section>
+      </div>
+    </div>`;
+}
+
+function renderRunPage() {
+  if (state.submode.run === "experiments") {
+    const done = state.batchTrials.filter(r => r.status === "done").length;
+    const passed = state.batchTrials.filter(r => r.verdict === "passed").length;
+    return `<div class="page-pad" style="flex-direction:column;gap:10px">
+      <div class="card" style="padding:10px 14px;flex-direction:row;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <strong style="font-size:13px">${zh() ? "多随机种子批量实验" : "Multi-Seed Batch Sweep"}</strong>
+          <span class="chip accent">${zh() ? "6 组种子 (101–106)" : "6 seeds (101–106)"}</span>
+          <span class="chip ok">✓ ${zh() ? "自动执行上限 ≤ 8 组" : "Auto-run threshold ≤ 8 trials"}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <select id="batchWorkerSel" class="select-ctrl compact" style="width:244px">
+            <option value="studio" ${state.batchWorker==='studio'?'selected':''}>mac-studio-lab (SSH · 4/8 slots)</option>
+            <option value="local" ${state.batchWorker==='local'?'selected':''}>Local Mac (Metal · 1/4 slots)</option>
+            <option value="h100" ${state.batchWorker==='h100'?'selected':''}>h100-sim-01 (SSH · 12/16 slots)</option>
+          </select>
+          <button class="btn-primary" id="btnRunBatch" style="height:32px">${zh() ? "▶ 运行批量扫描" : "▶ Launch Batch"}</button>
+          <button class="btn-danger" id="btnStopAll">■ ${zh() ? "全部停止" : "Stop All"}</button>
+        </div>
+      </div>
+      <section class="card" style="flex:1;min-height:0;display:flex;flex-direction:column">
+        <div style="overflow-y:auto;flex:1">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>${zh() ? "试验 / 种子" : "Trial / Seed"}</th>
+                <th>${zh() ? "扰动条件" : "Perturbation"}</th>
+                <th>${zh() ? "计算节点" : "Worker Slot"}</th>
+                <th>${zh() ? "状态" : "Status"}</th>
+                <th>${zh() ? "判定" : "Verdict"}</th>
+                <th>${zh() ? "耗时" : "Elapsed"}</th>
+                <th>${zh() ? "操作" : "Action"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${state.batchTrials.map(tr => `
+                <tr>
+                  <td style="font-family:var(--mono);font-weight:600">${tr.id} <span class="small-muted">#${tr.seed}</span></td>
+                  <td>${tr.perturb}</td>
+                  <td class="small-muted" style="font-family:var(--mono)">${tr.worker}</td>
+                  <td><span class="chip ${tr.status==='done'?'ok':tr.status==='running'?'accent':''}" style="font-size:10px">${tr.status==='done'?(zh()?'已完成':'Done'):tr.status==='running'?(zh()?'运行中':'Running'):(zh()?'排队中':'Queued')}</span></td>
+                  <td>${tr.verdict==='passed'?`<span class="chip ok" style="font-size:10px">✓ ${zh()?'通过':'Passed'}</span>`:tr.verdict==='failed'?`<span class="chip warn" style="font-size:10px">⚠ ${zh()?'碰撞失败':'Failed'}</span>`:`<span class="small-muted">—</span>`}</td>
+                  <td style="font-family:var(--mono);font-size:11px">${tr.elapsed}</td>
+                  <td>${tr.status==='done'?`<button class="btn-tool" style="height:24px;font-size:10.5px" onclick="state.page='evidence';state.submode.evidence='trials';state.runCount=1;state.lastVerdict='${tr.verdict}';renderAll()">${zh()?'查看回放':'Inspect →'}</button>`:`<button class="btn-tool" style="height:24px;font-size:10.5px">${zh()?'取消':'Cancel'}</button>`}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div style="padding:10px 14px;border-top:1px solid var(--card-border);background:var(--chrome);display:flex;align-items:center;justify-content:space-between;font-size:11.5px">
+          <span><strong>${done} / ${state.batchTrials.length}</strong> ${zh() ? "已完成" : "completed"} · <span style="color:var(--ok);font-weight:600">${passed} ${zh() ? "通过 (75%)" : "Passed (75%)"}</span> · <span style="color:var(--warn);font-weight:600">1 ${zh() ? "失败 (Chair 2 接触)" : "Failed (Chair 2 contact)"}</span></span>
+          <button class="btn-tool" style="height:26px;font-size:11px" onclick="state.page='evidence';state.submode.evidence='compare';state.runCount=1;renderAll()">${zh() ? "在证据页对比结果 →" : "Compare Cohort in Evidence →"}</button>
+        </div>
+      </section>
+    </div>`;
+  }
+
+  if (!state.taskPrepared) {
+    return `<div class="page-pad"><section class="card card-pad" style="flex:1;max-width:680px;margin:auto">
+      <div class="card-title" style="font-size:14.5px"><span>${zh() ? "仿真运行前检查清单" : "Pre-Flight Readiness Checklist"}</span><span class="chip warn">${zh() ? "2 / 3 就绪" : "2 / 3 ready"}</span></div>
+      <div class="readiness-list">
+        <div class="ready-row ok"><div><strong>✓ ${zh() ? "1. 机器人" : "1. Robot"}</strong><div class="small-muted">${curRobot().name} · ${state.fixture}</div></div><button class="btn-tool" onclick="state.page='robot';renderAll()">${zh() ? "查看" : "Review"}</button></div>
+        <div class="ready-row ok"><div><strong>✓ ${zh() ? "2. 场景" : "2. Scene"}</strong><div class="small-muted">${zh() ? `客厅 r${state.sceneSavedRev} · 0 碰撞` : `Living room r${state.sceneSavedRev} · 0 collisions`}</div></div><button class="btn-tool" onclick="state.page='scene';renderAll()">${zh() ? "编辑" : "Edit"}</button></div>
+        <div class="ready-row missing"><div><strong style="color:var(--accent)">● ${zh() ? "3. 任务控制器" : "3. Task Controller"}</strong><div class="small-muted">${zh() ? "尚未准备匹配的控制器" : "No matching controller prepared yet"}</div></div>
+          <div style="display:flex;gap:6px"><button class="btn-primary" id="btnQuickPrep">${zh() ? "准备参考任务" : "Prepare Reference Task"}</button><button class="btn-tool" onclick="state.page='task';renderAll()">${zh() ? "前往任务" : "Open Task"}</button></div></div>
+      </div>
+    </section></div>`;
+  }
+
+  const simPct = Math.round((state.simTick / 1420) * 100);
+  const activePose = state.simRunning ? { x: 0.42, y: 0.24, yaw: 18 } : { x: 0, y: 0, yaw: 0 };
+  const activeTrail = state.simRunning ? [[0, 0], [0.18, 0.14], [0.42, 0.24]] : null;
+  return `<div class="page-pad">
+    <section class="card" style="flex:1;padding:12px;gap:8px">
+      <div class="card-title">
+        <span>${zh() ? "实时 Nexus 仿真 · 机载视觉闭环" : "Live Nexus Simulation · Closed-Loop Onboard RGB"}</span>
+        <div style="display:flex;gap:6px;align-items:center">
+          <span class="chip ${state.simRunning ? 'accent' : 'ok'}">${state.simRunning ? `● ${zh()?'运行中':'Running'} · ${simPct}%` : '✓ Ready'}</span>
+          <span class="chip ok">30.0 FPS · 1.00× RTF · dt 2.0 ms</span>
+        </div>
+      </div>
+      <div class="viewport-box">
+        <div class="viewport-hud-tl">
+          <span>Nexus Metal · PBR Physics Solver</span>
+          <span style="color:var(--teal)">t = ${(state.simTick*0.01).toFixed(2)} s · tick ${state.simTick} / 1420</span>
+        </div>
+        <div class="viewport-hud-tr">${overlayPillsHtml()}</div>
+        ${sceneIsoSvg({ highlightIds: ["cube_r", "table1"], robotPose: activePose, trajectoryPath: activeTrail, showTransferArc: true })}
+        <div class="pip-box">
+          <div class="pip-head"><span>${zh() ? "机载头部 RGB" : "Onboard Head RGB"}</span><span style="color:var(--ok)">● 30 Hz</span></div>
+          ${onboardRgbPipSvg("head", state.simTick)}
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="progress-track" style="flex:1"><div class="progress-fill" style="width:${state.simRunning ? simPct : 0}%"></div></div>
+        <span class="small-muted" style="font-family:var(--mono)">${state.simRunning ? `tick ${state.simTick}/1420 (${simPct}%)` : (zh() ? '等待启动' : 'Idle · ready')}</span>
+      </div>
+    </section>
+    <section class="card card-pad" style="width:296px;min-width:264px">
+      <div class="card-title">${zh() ? "运行配置与控制" : "Run Control"}</div>
+      <div class="field-group">
+        <label class="field-label" for="runWorkerSel">${zh() ? "计算节点" : "Execution worker"}</label>
+        <select id="runWorkerSel" class="select-ctrl compact">
+          <option value="local" ${state.runWorker==='local'?'selected':''}>${zh() ? "本机 Mac（Metal · 1/4 槽位）" : "Local Mac (Metal · 1/4 slots)"}</option>
+          <option value="studio" ${state.runWorker==='studio'?'selected':''}>mac-studio-lab (SSH · 4/8 slots)</option>
+          <option value="h100" ${state.runWorker==='h100'?'selected':''}>h100-sim-01 (SSH · 12/16 slots)</option>
+        </select>
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="runCapSel">${zh() ? "录制通道预设" : "Recording preset"}</label>
+        <select id="runCapSel" class="select-ctrl compact">
+          <option value="full" ${state.runCapture==='full'?'selected':''}>${zh() ? "完整录制（RGB + 轨迹 + 代理日志）" : "Full (RGB + Robot trace + Agent log)"}</option>
+          <option value="fast" ${state.runCapture==='fast'?'selected':''}>${zh() ? "快速（仅结论与 RGB）" : "Fast (Verdict + RGB only)"}</option>
+          <option value="metrics" ${state.runCapture==='metrics'?'selected':''}>${zh() ? "仅无头指标" : "Headless metrics only"}</option>
+        </select>
+      </div>
+      <div class="section-lbl" style="margin-top:4px">${zh() ? "实时求解器与遥测" : "Live Telemetry"}</div>
+      <div class="kv-grid">
+        <span class="small-muted">${zh() ? "底盘速度" : "Base vel"}</span><div class="kv-val">${state.simRunning ? '0.24 m/s' : '0.00 m/s'}</div>
+        <span class="small-muted">${zh() ? "峰值力矩" : "Peak torque"}</span><div class="kv-val">${state.simRunning ? '11.4 N·m' : '0.0 N·m'}</div>
+        <span class="small-muted">${zh() ? "轮地接触" : "Wheels"}</span><div class="kv-val" style="color:var(--ok)">✓ ${zh() ? '全部支撑' : 'Supported'}</div>
+        <span class="small-muted">${zh() ? "场景碰撞" : "Collisions"}</span><div class="kv-val">0</div>
+      </div>
+      <div style="margin-top:auto;display:flex;flex-direction:column;gap:7px">
+        ${state.simRunning
+          ? `<button class="btn-danger" id="btnStopAll" style="height:36px;justify-content:center">■ ${zh() ? "全部停止 (E-Stop)" : "Stop All (E-Stop)"}</button>
+             <button class="btn-tool" id="btnFinishSim" style="justify-content:center">${zh() ? "完成并查看证据 →" : "Jump to Completed Evidence →"}</button>`
+          : `<button class="btn-primary" id="btnStartSim" style="height:38px;justify-content:center">▶ ${zh() ? "开始仿真" : "Start Simulation"}</button>`}
+      </div>
+    </section>
+  </div>`;
+}
+
+function replayRobotPose(tick) {
+  const u = Math.max(0, Math.min(1, tick / 412));
+  return {
+    x: u * 1.56,
+    y: Math.sin(u * Math.PI * 0.72) * 0.56 - u * 0.16,
+    yaw: u * 16,
+  };
+}
+
+function telemetryPlotSvg(kind, tick) {
+  const px = (tick / 1420) * 440;
+  const f412 = (412 / 1420) * 440;
+  if (kind === "contact") {
+    return `<svg viewBox="0 0 440 22" width="100%" height="22" preserveAspectRatio="none">
+      <line x1="0" y1="19" x2="440" y2="19" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+      <polyline points="0,19 118,19 124,18 128,3 132,7 138,16 146,19 440,19" fill="none" stroke="#FF9F0A" stroke-width="1.6"/>
+      <line x1="${f412}" y1="0" x2="${f412}" y2="22" stroke="rgba(255,159,10,0.45)" stroke-dasharray="2 2" stroke-width="1"/>
+      <line x1="${px}" y1="0" x2="${px}" y2="22" stroke="#32D5C8" stroke-width="1.6"/>
+    </svg>`;
+  }
+  if (kind === "shoulder") {
+    return `<svg viewBox="0 0 440 22" width="100%" height="22" preserveAspectRatio="none">
+      <line x1="0" y1="19" x2="440" y2="19" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+      <polyline points="0,18 40,16 80,15 120,14 128,4 140,8 170,12 240,13 340,14 440,14" fill="none" stroke="#0A84FF" stroke-width="1.5"/>
+      <line x1="${f412}" y1="0" x2="${f412}" y2="22" stroke="rgba(255,159,10,0.45)" stroke-dasharray="2 2" stroke-width="1"/>
+      <line x1="${px}" y1="0" x2="${px}" y2="22" stroke="#32D5C8" stroke-width="1.6"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 440 22" width="100%" height="22" preserveAspectRatio="none">
+    <rect x="0" y="6" width="124" height="10" rx="2" fill="rgba(48,209,88,0.45)"/>
+    <rect x="124" y="6" width="18" height="10" rx="2" fill="rgba(255,159,10,0.85)"/>
+    <rect x="142" y="6" width="298" height="10" rx="2" fill="rgba(48,209,88,0.32)"/>
+    <line x1="${px}" y1="0" x2="${px}" y2="22" stroke="#32D5C8" stroke-width="1.6"/>
+  </svg>`;
+}
+
+function renderEvidencePage() {
+  if (state.submode.evidence === "verification") {
+    return `<div class="page-pad"><section class="card card-pad" style="flex:1">
+      <div class="card-title"><span>${zh() ? "验证、资格评审与硬件预检 (DDS)" : "Verification, Qualification & Hardware Preflight (DDS)"}</span><span class="chip warn">${zh() ? "需人工审批" : "Human approval required"}</span></div>
+      <div class="readiness-list" style="margin-top:8px">
+        <div class="ready-row"><div><strong>${zh() ? "硬件预检（只读 DDS 回放）" : "Hardware Preflight (Read-only DDS Replay)"}</strong><div class="small-muted">${zh() ? "网络接口" : "Interface"}: en0@0 · ${curRobot().name}</div></div><button class="btn-approve-caution" id="btnTriggerApproval">${zh() ? "启动硬件预检" : "Run Hardware Preflight"}</button></div>
+        <div class="ready-row"><div><strong>${zh() ? "技能资格队列验证" : "Skill Qualification Cohort"}</strong><div class="small-muted">${zh() ? "50 组留出场景验证与人工签署发布" : "Held-out 50-layout verification & reviewer sign-off"}</div></div><button class="btn-tool" id="btnTriggerQaApproval">${zh() ? "评审签署" : "Review Sign-off"}</button></div>
+      </div>
+    </section></div>`;
+  }
+
+  if (state.submode.evidence === "compare") {
+    const variantObjs = state.objects.map(o => o.id === "chair2" ? { ...o, x: 2.27 } : o);
+    const parentTrail = [[0, 0], [0.45, 0.22], [1.02, 0.34], [1.56, 0.24]];
+    const variantTrail = [[0, 0], [0.45, 0.22], [1.02, 0.34], [1.56, 0.24], [1.32, 0.14]];
+    return `<div class="page-pad" style="flex-direction:column;gap:10px">
+      <div class="card" style="padding:10px 14px;flex-direction:row;align-items:center;justify-content:space-between;gap:10px">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <strong style="font-size:13px">${zh() ? "父试验 vs 派生变体对比" : "Compare Parent vs Derived Variant"}</strong>
+          <span class="chip warn">trial-001 (Parent) · Failed</span>
+          <span class="small-muted">→</span>
+          <span class="chip ok">trial-002 (Chair 2 +0.25 m X) · Passed</span>
+        </div>
+        <span class="chip ok">✓ ${zh() ? "碰撞已消除" : "Collision resolved"}</span>
+      </div>
+
+      <div class="compare-grid" style="height:228px">
+        <section class="card" style="padding:10px;gap:6px">
+          <div class="card-title"><span>trial-001 · ${zh() ? "父试验 (Chair 2 x=2.02 m)" : "Parent (Chair 2 x=2.02 m)"}</span><span class="chip warn">⚠ tick 412</span></div>
+          <div class="viewport-box">${sceneIsoSvg({ highlightIds: [], collisionObj: "chair2", robotPose: { x: 1.56, y: 0.24, yaw: 16 }, trajectoryPath: parentTrail, contactNormal: { x: 1.78, y: 0.30 }, hideStartLabel: true, compactLabels: true, forceAxes: false })}</div>
+        </section>
+        <section class="card" style="padding:10px;gap:6px">
+          <div class="card-title"><span>trial-002 · ${zh() ? "变体 (Chair 2 x=2.27 m)" : "Variant (Chair 2 x=2.27 m)"}</span><span class="chip ok">✓ 0.28 m clear</span></div>
+          <div class="viewport-box">${sceneIsoSvg({ objectsOverride: variantObjs, highlightIds: ["cube_r", "table1"], robotPose: { x: 1.32, y: 0.14, yaw: 4 }, trajectoryPath: variantTrail, hideStartLabel: true, compactLabels: true, forceAxes: false })}</div>
+        </section>
+      </div>
+
+      <section class="card" style="padding:10px 14px;gap:6px">
+        <div class="card-title">
+          <span>${zh() ? "底盘接触力对比曲线 (N)" : "Base Contact Force Comparison (N)"}</span>
+          <div style="display:flex;gap:10px;font-size:10.5px">
+            <span style="color:var(--warn)">--- trial-001 (48.2 N peak @ tick 412)</span>
+            <span style="color:var(--ok)">── trial-002 (0.0 N throughout)</span>
+          </div>
+        </div>
+        <svg viewBox="0 0 600 44" width="100%" height="44" preserveAspectRatio="none" style="background:var(--input-bg);border-radius:5px;border:1px solid var(--card-border)">
+          <polyline points="0,38 164,38 172,34 176,6 184,18 196,36 600,38" fill="none" stroke="#FF9F0A" stroke-width="1.8" stroke-dasharray="4 3"/>
+          <polyline points="0,38 600,38" fill="none" stroke="#30D158" stroke-width="2"/>
+        </svg>
+      </section>
+
+      <section class="card" style="flex:1;min-height:0;overflow:hidden">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>${zh() ? "指标" : "Metric"}</th>
+              <th>trial-001 (Parent)</th>
+              <th>trial-002 (Variant)</th>
+              <th>${zh() ? "变化" : "Delta"}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>${zh() ? "试验结论" : "Verdict"}</strong></td><td style="color:var(--warn)">Failed @ tick 412</td><td style="color:var(--ok);font-weight:600">Passed (3/3 settled)</td><td style="color:var(--ok);font-weight:600">✓ Resolved</td></tr>
+            <tr><td><strong>${zh() ? "底盘碰撞次数" : "Base Collisions"}</strong></td><td>1 (48.2 N)</td><td>0 (0.0 N)</td><td style="color:var(--ok)">-1 (-48.2 N)</td></tr>
+            <tr><td><strong>${zh() ? "Chair 2 最小间隙" : "Min Chair 2 Clearance"}</strong></td><td>0.00 m</td><td>0.28 m</td><td style="color:var(--ok)">+0.28 m</td></tr>
+            <tr><td><strong>${zh() ? "红方块桌面稳态" : "Red Cube Tabletop Tail"}</strong></td><td>0 ticks</td><td>340 ticks</td><td style="color:var(--ok)">+340 ticks</td></tr>
+            <tr><td><strong>${zh() ? "场景差异" : "Scene Patch"}</strong></td><td style="font-family:var(--mono)">chair2.x = 2.02 m</td><td style="font-family:var(--mono)">chair2.x = 2.27 m</td><td style="font-family:var(--mono);color:var(--teal)">+0.25 m X</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </div>`;
+  }
+
+  // Stage 5 Default: Multi-Channel Synchronized Replay
+  const tick = state.replayTick;
+  const pose = replayRobotPose(tick);
+  const trail = [[0, 0], [0.45, 0.22], [1.02, 0.34], [pose.x, pose.y]];
+  const isNearHit = state.lastVerdict !== "passed" && tick >= 385 && tick <= 460;
+  const contactForce = isNearHit ? (48.2 - Math.abs(tick - 412) * 0.65).toFixed(1) : "0.0";
+  const shErr = isNearHit ? "0.14" : "0.01";
+  const markerLeft = ((412 / 1420) * 100).toFixed(2);
+
+  return `<div class="page-pad"><section class="card card-pad" style="flex:1;gap:8px;padding:12px 14px">
+    <div class="card-title">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0">
+        <span>${zh() ? "多通道试验回放" : "Trial Replay & Diagnostics"}</span>
+        <select id="evTrialSel" class="select-ctrl compact" style="width:236px;height:28px;font-size:11px">
+          <option value="trial-001" ${state.selectedTrial==='trial-001'?'selected':''}>trial-001 (Parent) · Failed @ 412</option>
+          <option value="trial-002" ${state.selectedTrial==='trial-002'?'selected':''}>trial-002 (Chair 2 +0.25m) · Passed</option>
+        </select>
+      </div>
+      <span class="chip ${state.lastVerdict === 'passed' ? 'ok' : 'warn'}">${state.lastVerdict === 'passed' ? (zh() ? '✓ 通过 · 3/3 稳定放置' : '✓ Passed · 3/3 settled') : (zh() ? '⚠ 第 412 步失败 · 碰撞 Chair 2' : '⚠ Failed @ tick 412 · Chair 2 contact')}</span>
+    </div>
+
+    <div class="viewport-box" style="min-height:220px">
+      <div class="viewport-hud-tl">
+        <span>${zh() ? `回放 · 第 ${tick} / 1420 步 · Pose (${pose.x.toFixed(2)}, ${pose.y.toFixed(2)} m)` : `Replay · Tick ${tick} / 1420 · Pose (${pose.x.toFixed(2)}, ${pose.y.toFixed(2)} m)`}</span>
+        ${isNearHit ? `<span style="color:var(--warn)">${zh() ? '⚠ 第 412 步右后轮与 Chair 2 前腿接触 (48.2 N)' : '⚠ Rear wheel contact with Chair 2 leg (48.2 N)'}</span>` : `<span style="color:var(--teal)">● ${zh() ? '轨迹正常跟踪' : 'Nominal trajectory tracking'}</span>`}
+      </div>
+      ${sceneIsoSvg({
+        highlightIds: [],
+        collisionObj: state.lastVerdict === 'passed' ? null : 'chair2',
+        robotPose: pose,
+        trajectoryPath: trail,
+        contactNormal: isNearHit ? { x: 1.78, y: 0.30 } : null,
+      })}
+      <div class="pip-box">
+        <div class="pip-head">
+          <span>${zh() ? "机载视角" : "Onboard RGB"}</span>
+          <select id="pipCamSel" class="pip-select">
+            <option value="head" ${state.replayCamera==='head'?'selected':''}>Head RGB</option>
+            <option value="lwrist" ${state.replayCamera==='lwrist'?'selected':''}>L-Wrist RGB</option>
+            <option value="rwrist" ${state.replayCamera==='rwrist'?'selected':''}>R-Wrist RGB</option>
+          </select>
+        </div>
+        ${onboardRgbPipSvg(state.replayCamera, tick)}
+      </div>
+    </div>
+
+    <!-- Synchronized Mini Telemetry Plots -->
+    <div class="tele-panel">
+      <div class="tele-lane">
+        <span class="tele-lbl">${zh() ? "底盘接触力 (N)" : "Base Contact (N)"}</span>
+        ${telemetryPlotSvg("contact", tick)}
+        <span class="tele-val" style="color:${isNearHit ? 'var(--warn)' : 'var(--ok)'}">${contactForce} N</span>
+      </div>
+      <div class="tele-lane">
+        <span class="tele-lbl">${zh() ? "左肩跟踪误差" : "L-Shoulder Err"}</span>
+        ${telemetryPlotSvg("shoulder", tick)}
+        <span class="tele-val">${shErr} rad</span>
+      </div>
+      <div class="tele-lane">
+        <span class="tele-lbl">${zh() ? "轮地支撑状态" : "Wheel Support"}</span>
+        ${telemetryPlotSvg("wheels", tick)}
+        <span class="tele-val" style="color:${isNearHit ? 'var(--warn)' : 'var(--ok)'}">${isNearHit ? 'Slip @ 412' : '4/4 OK'}</span>
+      </div>
+    </div>
+
+    <!-- Scrubber with Tick-412 Failure Marker -->
+    <div class="scrubber-wrap">
+      <div class="event-marker" style="left:${markerLeft}%" title="Collision event @ tick 412"></div>
+      <input type="range" class="scrubber" id="replaySlider" min="0" max="1420" value="${tick}" />
+    </div>
+
+    <!-- Full Transport Bar + Actions -->
+    <div class="transport-bar">
+      <div class="transport-grp">
+        <button class="t-btn" id="btnRewind" title="Reset to tick 0">⏮</button>
+        <button class="t-btn" id="btnStepBack" title="-1 tick">-1</button>
+        <button class="t-btn ${state.replayPlaying ? 'active' : ''}" id="btnPlayToggle">${state.replayPlaying ? '⏸' : '▶'}</button>
+        <button class="t-btn" id="btnStepFwd" title="+1 tick">+1</button>
+        <select id="speedSel" class="select-ctrl compact" style="width:68px;height:26px;font-size:10.5px;padding:0 20px 0 7px">
+          <option value="0.25x" ${state.replaySpeed==='0.25x'?'selected':''}>0.25×</option>
+          <option value="0.5x" ${state.replaySpeed==='0.5x'?'selected':''}>0.5×</option>
+          <option value="1.0x" ${state.replaySpeed==='1.0x'?'selected':''}>1.0×</option>
+        </select>
+        <button class="t-btn" id="btnJump412" style="color:var(--warn);border-color:rgba(255,159,10,0.45)">⚠ ${zh() ? "跳至 412" : "Tick 412"}</button>
+        <span class="small-muted" style="font-family:var(--mono);margin-left:4px">t = ${(tick * 0.01).toFixed(2)} s · ${tick}/1420</span>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="btn-primary" id="btnDiagnose" style="height:28px;font-size:11.5px">✦ ${zh() ? "智能体诊断修复" : "Diagnose & Fix"}</button>
+        <button class="btn-tool" id="btnGoCompare" style="height:28px;font-size:11px">${zh() ? "对比父试验" : "Compare vs Parent"}</button>
+        <button class="btn-tool" style="height:28px;font-size:11px" onclick="state.page='scene';renderAll()">${zh() ? "编辑场景" : "Edit Scene"}</button>
+      </div>
+    </div>
+  </section></div>`;
+}
+
+function renderWorkspace() {
+  const ws = document.getElementById("workspace");
+  if (state.page === "onboarding") ws.innerHTML = renderOnboardingPage();
+  else if (state.page === "robot") ws.innerHTML = renderRobotPage();
+  else if (state.page === "scene") ws.innerHTML = renderScenePage();
+  else if (state.page === "task") ws.innerHTML = renderTaskPage();
+  else if (state.page === "run") ws.innerHTML = renderRunPage();
+  else ws.innerHTML = renderEvidencePage();
+
+  const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  const bindChg = (id, fn) => { const el = document.getElementById(id); if (el) el.onchange = fn; };
+
+  // Robot pull-downs
+  bindChg("robotSelect", (e) => {
+    if (e.target.value === "__import__") { document.getElementById("statusMsg").textContent = "Opened native URDF / MJCF import picker…"; e.target.value = state.robot; return; }
+    state.robot = e.target.value; renderAll();
+  });
+  bindChg("fixtureSelect", (e) => { state.fixture = e.target.value; renderAll(); });
+  bindChg("camProfileSelect", (e) => { state.cameraProfile = e.target.value; renderAll(); });
+  bindChg("taskPerc", (e) => { state.taskPerception = e.target.value; });
+  bindChg("taskBack", (e) => { state.taskBackend = e.target.value; });
+  bindChg("runWorkerSel", (e) => { state.runWorker = e.target.value; });
+  bindChg("runCapSel", (e) => { state.runCapture = e.target.value; });
+
+  // Onboarding controls
+  bindChg("obRuntime", (e) => {
+    state.agentRuntime = e.target.value;
+    const rt = curRuntime();
+    state.agentModel = rt.models[0].id;
+    state.agentEffort = rt.efforts.includes("medium") ? "medium" : rt.efforts[0];
+    renderAll();
+  });
+  bindChg("obModel", (e) => { state.agentModel = e.target.value; renderAll(); });
+  bindChg("obEffort", (e) => { state.agentEffort = e.target.value; renderAll(); });
+  bindChg("obPolicy", (e) => { state.agentPolicy = e.target.value; renderAll(); });
+  bind("btnConnectLocal", () => { state.agentConnected = true; document.getElementById("statusMsg").textContent = zh() ? `已连接本机 ${curRuntime().label} 账号` : `Connected local ${curRuntime().label} account`; renderAll(); });
+  bind("btnCheckLocal", () => { document.getElementById("statusMsg").textContent = zh() ? curRuntime().zhCliStatus : curRuntime().cliStatus; });
+  bind("btnRefreshModels", () => { document.getElementById("statusMsg").textContent = zh() ? `已刷新 ${curRuntime().models.length} 个可用模型` : `Refreshed ${curRuntime().models.length} models from ${curRuntime().label}`; });
+  bind("btnAdvToggle", () => { state.agentAdvancedOpen = !state.agentAdvancedOpen; renderAll(); });
+  bind("btnDisconnectLocal", () => { state.agentConnected = false; renderAll(); });
+  bind("btnCancelOnboard", () => { state.page = state.lastWorkPage || "scene"; renderAll(); });
+  bind("btnSaveOnboard", () => {
+    state.page = state.lastWorkPage || "scene";
+    state.agentOpen = true;
+    document.getElementById("statusMsg").textContent = zh()
+      ? `已保存本地智能体配置：${curRuntime().label} · ${state.agentModel}`
+      : `Saved local agent profile: ${curRuntime().label} · ${state.agentModel}`;
+    renderAll();
+  });
+
+  bind("btnSkipToTask", () => { state.sceneMode = "empty"; state.page = "task"; renderAll(); });
+  ws.querySelectorAll("[data-rit]").forEach(b => b.onclick = () => { state.robotInspectorTab = b.dataset.rit; renderAll(); });
+  ws.querySelectorAll("[data-sit]").forEach(b => b.onclick = () => { state.sceneInspectorTab = b.dataset.sit; renderAll(); });
+  ws.querySelectorAll("[data-obj]").forEach(el => el.onclick = () => { state.selectedObj = el.dataset.obj; renderAll(); });
+  ws.querySelectorAll("[data-ov]").forEach(btn => btn.onclick = () => {
+    const k = btn.dataset.ov;
+    state.overlays[k] = !state.overlays[k];
+    renderWorkspace();
+  });
+  ws.querySelectorAll("[data-fk]").forEach(sl => sl.oninput = (e) => {
+    const k = sl.dataset.fk;
+    state.fkJoints[k].val = Number(e.target.value);
+    renderWorkspace();
+  });
+  bind("btnResetFk", () => {
+    Object.values(state.fkJoints).forEach(j => { j.val = j.def; });
+    renderWorkspace();
+  });
+
+  bind("stAskAgent", () => { state.agentOpen = true; triggerAgentBuildDemo(); });
+  bind("stStarter", () => { state.sceneMode = "populated"; state.sceneDirty = false; renderAll(); });
+  bind("stPhotos", () => { state.submode.scene = "photos"; renderAll(); });
+  bind("stBlank", () => { state.sceneMode = "populated"; state.objects = []; renderAll(); });
+  bind("stSkip", () => { state.page = "task"; renderAll(); });
+  bind("btnResetEmpty", () => { state.sceneMode = "empty"; renderAll(); });
+  bind("btnPrepareNow", () => { state.taskPrepared = true; renderAll(); });
+  bind("btnQuickPrep", () => { state.taskPrepared = true; renderAll(); });
+  bind("btnStartSim", () => { state.simRunning = true; state.simTick = 640; renderAll(); });
+  bind("btnFinishSim", () => runDemoSim());
+  bind("btnStopAll", () => {
+    state.simRunning = false;
+    document.getElementById("statusMsg").textContent = zh() ? "已执行全部停止 (E-Stop)" : "Stopped all active jobs (E-Stop)";
+    renderAll();
+  });
+  bindChg("batchWorkerSel", (e) => { state.batchWorker = e.target.value; });
+  bind("btnRunBatch", () => { document.getElementById("statusMsg").textContent = zh() ? "已提交 6 组批量仿真种子" : "Launched 6-seed batch sweep"; });
+  bind("btnDiagnose", () => triggerEvidenceDiagnosis());
+  bind("btnGoCompare", () => { state.submode.evidence = "compare"; renderAll(); });
+  bind("btnTriggerApproval", () => openHardwareApproval());
+  bind("btnTriggerQaApproval", () => openQaApproval());
+  bindChg("evTrialSel", (e) => {
+    state.selectedTrial = e.target.value;
+    state.lastVerdict = e.target.value === "trial-002" ? "passed" : "failed";
+    renderAll();
+  });
+  bindChg("pipCamSel", (e) => { state.replayCamera = e.target.value; renderWorkspace(); });
+  bindChg("speedSel", (e) => { state.replaySpeed = e.target.value; });
+  bind("btnRewind", () => { state.replayTick = 0; state.replayPlaying = false; renderWorkspace(); });
+  bind("btnStepBack", () => { state.replayTick = Math.max(0, state.replayTick - 1); state.replayPlaying = false; renderWorkspace(); });
+  bind("btnStepFwd", () => { state.replayTick = Math.min(1420, state.replayTick + 1); state.replayPlaying = false; renderWorkspace(); });
+  bind("btnPlayToggle", () => { state.replayPlaying = !state.replayPlaying; renderWorkspace(); });
+  bind("btnJump412", () => { state.replayTick = 412; state.replayPlaying = false; renderWorkspace(); });
+  const sl = document.getElementById("replaySlider");
+  if (sl) sl.oninput = (e) => { state.replayTick = Number(e.target.value); renderWorkspace(); };
+}
+
+function policyLabel() {
+  if (state.agentPolicy === "preview") return zh() ? "安全预览" : "Safe preview";
+  if (state.agentPolicy === "auto") return zh() ? "自动应用+撤销" : "Auto + Undo";
+  return zh() ? "只读顾问" : "Read-only";
+}
+
+function renderAgentPanel() {
+  const body = document.getElementById("shellBody");
+  const pane = document.getElementById("agentPane");
+  const hideOnOnboard = state.page === "onboarding";
+  body.classList.toggle("dock-bottom", state.dock === "bottom");
+  pane.classList.toggle("closed", !state.agentOpen || hideOnOnboard);
+  document.getElementById("btnAgentToggle").classList.toggle("active-pill", state.agentOpen && !hideOnOnboard);
+  document.getElementById("btnAgentSetup").classList.toggle("active-pill", state.page === "onboarding");
+  document.getElementById("agentStatusDot").classList.toggle("off", !state.agentConnected);
+  document.getElementById("btnDockToggle").textContent = state.dock === "side" ? t("bottom") : t("side");
+
+  // Clean read-only active profile badge (NO provider selector inside chat)
+  const badge = document.getElementById("chatActiveBadge");
+  badge.innerHTML = state.agentConnected
+    ? `<span class="pulse-dot"></span><span>${curRuntime().label} · ${state.agentModel}</span>`
+    : `<span class="pulse-dot off"></span><span>${zh() ? "未连接" : "Offline"}</span>`;
+
+  const stageName = I18N[state.lang].stageMap[state.page] || state.page;
+  const selObj = state.sceneMode !== "empty" ? state.objects.find(o => o.id === state.selectedObj) : null;
+  const sceneDetail = state.page === 'scene'
+    ? (selObj ? ` · ${selObj.name}` : (zh() ? ' · 0 个物体' : ' · 0 objects'))
+    : '';
+  const policyText = policyLabel();
+
+  // Compact inline context for Bottom dock (single 34px merged header row)
+  const bottomInline = document.getElementById("bottomCtxInline");
+  bottomInline.innerHTML = `<span style="opacity:0.4">|</span><span>${stageName} · ${curRobot().name}${sceneDetail}</span><span style="opacity:0.4">·</span><span style="color:${state.agentConnected ? 'var(--ok)' : 'var(--ink-muted)'};font-weight:600">${policyText}</span>`;
+
+  const ctx = document.getElementById("contextStrip");
+  ctx.innerHTML = `
+    <span>${zh() ? "当前上下文" : "Context"}: <strong>${stageName}</strong> · ${curRobot().name}${sceneDetail}</span>
+    <span style="color:${state.agentConnected ? 'var(--ok)' : 'var(--ink-muted)'};font-weight:600">${policyText}</span>
+  `;
+
+  const feed = document.getElementById("chatFeed");
+  const inp = document.getElementById("chatInput");
+  const sendBtn = document.getElementById("btnChatSend");
+
+  if (!state.agentConnected) {
+    feed.innerHTML = `
+      <div class="card card-pad" style="margin:auto 0;text-align:center;align-items:center">
+        <div style="font-size:20px;color:var(--accent)">✦</div>
+        <strong>${zh() ? "未连接本地智能体（离线可用）" : "No local agent connected"}</strong>
+        <div class="small-muted">${zh() ? "AISLE Studio 可完全离线使用。如需 AI 协作，请在「智能体配置」页连接本机的 Codex、Claude Code 或 Octos。" : "AISLE Studio works fully offline. Connect your local Codex, Claude Code, or Octos account anytime for AI assistance."}</div>
+        <button class="btn-primary" id="btnChatGoOnboard" style="margin-top:4px">${zh() ? "配置本地智能体 →" : "Set up local agent →"}</button>
+      </div>`;
+    inp.disabled = true; sendBtn.disabled = true;
+    document.getElementById("quickPrompts").innerHTML = "";
+    const goBtn = document.getElementById("btnChatGoOnboard");
+    if (goBtn) goBtn.onclick = openOnboarding;
+    return;
+  }
+  inp.disabled = false; sendBtn.disabled = false;
+
+  feed.innerHTML = state.messages.map((m, idx) => {
+    if (m.type === "msg") {
+      const spk = m.speaker ? (zh() && m.speaker === "Studio Agent" ? "Studio 智能体" : m.speaker) : "";
+      return `<div class="msg ${m.role}">
+        ${spk ? `<div class="speaker">${spk}</div>` : ''}
+        <div>${m.text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/`(.*?)`/g, '<code style="font-family:var(--mono);font-size:11px;background:rgba(128,128,128,0.18);padding:1px 4px;border-radius:3px">$1</code>')}</div>
+      </div>`;
+    }
+    if (m.type === "tools") {
+      return `<div class="tool-group">${m.items.map(it => `<div class="tool-card"><span class="t-name">${it.name}</span><span class="t-${it.status}">${it.status === 'ok' ? '✓' : '⚠'} ${it.detail}</span></div>`).join("")}</div>`;
+    }
+    if (m.type === "question") {
+      return `<div class="question-card"><div class="q-title">? ${m.title}</div><div class="question-opts">${m.options.map(opt => `<button class="q-opt ${m.answered === opt.id ? 'chosen' : ''}" data-q="${idx}" data-choice="${opt.id}">${opt.label}</button>`).join("")}</div></div>`;
+    }
+    if (m.type === "preview") {
+      const statusTxt = m.applied ? (zh() ? '✓ 已应用' : '✓ Applied') : (zh() ? '◈ 待应用预览' : '◈ Staged Preview');
+      return `<div class="preview-card ${m.applied ? 'applied' : ''}"><div style="font-size:11.5px;font-weight:600;color:${m.applied ? 'var(--ok)' : 'var(--accent)'}">${statusTxt} · ${m.summary}</div><div class="preview-actions">${!m.applied ? `<button class="btn-primary" style="height:26px;font-size:11px;padding:0 10px" data-apply="${idx}">${zh() ? '应用' : 'Apply'}</button><button class="btn-tool" style="height:26px;font-size:11px">${zh() ? '放弃' : 'Discard'}</button>` : `<button class="btn-tool" style="height:26px;font-size:11px" data-undo="${idx}">↶ ${zh() ? '撤销' : 'Undo'}</button>`}</div></div>`;
+    }
+    if (m.type === "approval") {
+      const stLabel = zh() ? ({ Waiting: "待审批", Approved: "已批准", Denied: "已拒绝" }[m.state] || m.state) : m.state;
+      return `<div class="approval-inline"><span>⚠ <strong>${m.tool}</strong> · ${stLabel}</span>${m.state === 'Waiting' ? `<button class="btn-tool" style="height:24px;font-size:10.5px" onclick="document.getElementById('approvalModal').classList.add('open')">${zh() ? '打开审批单' : 'Review'}</button>` : ''}</div>`;
+    }
+    return "";
+  }).join("");
+  feed.scrollTop = feed.scrollHeight;
+
+  feed.querySelectorAll("[data-q]").forEach(btn => {
+    btn.onclick = () => {
+      const m = state.messages[Number(btn.dataset.q)]; m.answered = btn.dataset.choice;
+      const target = state.objects.find(o => o.id === btn.dataset.choice);
+      if (target) {
+        target.x += 0.25; state.selectedObj = target.id; state.sceneDirty = true;
+        state.messages.push({ type: "tools", items: [{ name: `scene.patch(translate ${target.name} +0.25m)`, status: "ok", detail: `x=${target.x.toFixed(2)}m` }, { name: "scene.validate()", status: "ok", detail: "0 issues" }] });
+        state.messages.push({ type: "preview", tx: "tx-02", summary: `Shifted ${target.name} +25 cm · 0 collisions`, applied: state.agentPolicy === "auto" });
+      }
+      renderAll();
+    };
+  });
+  feed.querySelectorAll("[data-apply]").forEach(btn => { btn.onclick = () => { state.messages[Number(btn.dataset.apply)].applied = true; state.sceneDirty = false; state.sceneSavedRev++; renderAll(); }; });
+  feed.querySelectorAll("[data-undo]").forEach(btn => { btn.onclick = () => { state.messages[Number(btn.dataset.undo)].applied = false; renderAll(); }; });
+
+  const qp = document.getElementById("quickPrompts");
+  const scenePrompts = state.sceneMode === "empty"
+    ? [
+        { label: zh() ? "搭建示例客厅" : "Build living room starter", fn: triggerAgentBuildDemo },
+        { label: zh() ? "从房间照片提取资产" : "Extract assets from photos", fn: () => { state.submode.scene = "photos"; renderAll(); } },
+      ]
+    : [
+        { label: zh() ? "把椅子往后移 25 cm" : "Move the chair back 25 cm", fn: triggerDisambiguateDemo },
+        { label: zh() ? "优化布局与间隙" : "Optimize layout & clearances", fn: triggerCollisionOptimizeDemo },
+      ];
+  const promptsByPage = {
+    robot: [{ label: zh() ? "高亮左肩关节" : "Highlight left shoulder", fn: () => { state.robotInspectorTab = "joints"; state.messages.push({ type: "tools", items: [{ name: "robot.highlight_joints(['left_shoulder_pitch'])", status: "ok", detail: "focused" }] }); renderAll(); } }],
+    scene: scenePrompts,
+    task: [{ label: zh() ? "绑定红方块到茶几并准备控制器" : "Bind Red cube → tabletop & prepare", fn: () => { state.taskPrepared = true; state.messages.push({ type: "tools", items: [{ name: "task.bind_scene(cube_r → table1/tabletop)", status: "ok", detail: "valid" }, { name: "task.prepare_controller()", status: "ok", detail: "rev 1 ready" }] }); renderAll(); } }],
+    run: [{ label: zh() ? "运行仿真并记录遥测" : "Run simulation + capture trace", fn: runDemoSim }],
+    evidence: [
+      { label: zh() ? "诊断第 412 步失败" : "Diagnose tick 412 failure", fn: triggerEvidenceDiagnosis },
+      { label: zh() ? "运行硬件预检" : "Run hardware preflight", fn: openHardwareApproval },
+    ],
+  };
+  const list = promptsByPage[state.page] || [];
+  qp.innerHTML = list.map((p, i) => `<button class="q-chip" data-qp="${i}">✦ ${p.label}</button>`).join("");
+  qp.querySelectorAll(".q-chip").forEach(b => { b.onclick = () => list[Number(b.dataset.qp)].fn(); });
+}
+
+function triggerAgentBuildDemo() {
+  state.sceneMode = "populated"; state.sceneDirty = false;
+  state.messages.push({ type: "tools", items: [{ name: "scene.create_asset(×5)", status: "ok", detail: "table, chair, 3 cubes" }, { name: "scene.patch(6 ops)", status: "ok", detail: "placed around robot" }, { name: "scene.validate()", status: "ok", detail: "0 issues" }] });
+  state.messages.push({ type: "preview", tx: "tx-build", summary: "Living room · 6 objects · 0 collisions", applied: false });
+  renderAll();
+}
+function triggerDisambiguateDemo() {
+  state.messages.push({ type: "msg", role: "user", text: "Move the chair 25 cm further back so Nano has more clearance." });
+  state.messages.push({ type: "question", title: 'Which object matches "the chair"? (2 instances share asset Chair)', options: [{ id: "chair1", label: "Chair 1 (1.10, -0.95 m)" }, { id: "chair2", label: "Chair 2 (2.02, 0.35 m)" }], answered: null });
+  renderAll();
+}
+function triggerCollisionOptimizeDemo() {
+  const c1 = state.objects.find(o => o.id === "chair1"); if (c1) c1.y = -1.08;
+  state.sceneDirty = true;
+  state.messages.push({ type: "tools", items: [{ name: "scene.validate()", status: "warn", detail: "clearance < 0.20 m" }, { name: "scene.patch(translate Chair 1)", status: "ok", detail: "y=-1.08 m" }, { name: "scene.render_view('top')", status: "ok", detail: "visual OK" }] });
+  renderAll();
+}
+function runDemoSim() { state.taskPrepared = true; state.runCount++; state.lastVerdict = state.runCount === 1 ? "failed" : "passed"; state.page = "evidence"; renderAll(); }
+function triggerEvidenceDiagnosis() {
+  state.replayTick = 412;
+  state.messages.push({ type: "tools", items: [{ name: "evidence.inspect_trial('trial-001')", status: "ok", detail: "trace + RGB" }, { name: "evidence.seek_replay(tick=412)", status: "ok", detail: "jumped" }] });
+  state.messages.push({ type: "msg", role: "assistant", speaker: "Studio Agent", text: "At **tick 412**, rear wheel clipped **Chair 2**. Recommended fix: shift **Chair 2** `+0.25 m` in `Scene` and rerun as a linked variant." });
+  state.messages.push({ type: "preview", tx: "tx-fix", summary: "Derived variant: Chair 2 +0.25 m X → Rerun", applied: false });
+  renderAll();
+}
+function openHardwareApproval() {
+  openApprovalSheet({
+    tool: "robot.run_hardware_preflight",
+    args: { endpoint: "en0@0", robot: curRobot().name, mode: "read_only_dds_replay" },
+    action: "Run read-only hardware preflight over DDS",
+    actionZh: "执行只读 DDS 硬件预检",
+    target: `${curRobot().name} on network interface en0@0`,
+    risk: "Connects to live robot network (read-only telemetry; no motor commands)",
+    riskZh: "连接物理机器人网络（仅只读遥测，不发送电机指令）",
+    reversible: "Yes — stops cleanly on disconnect",
+    reversibleZh: "是 — 随时可安全断开",
+  });
+}
+function openQaApproval() {
+  openApprovalSheet({
+    tool: "evidence.qualification_decision",
+    args: { registration_id: "nano-release-3", verdict: "approve" },
+    action: "Sign off skill qualification candidate",
+    actionZh: "签署技能资格验证候选版本",
+    target: "nano-release-3 (50-layout cohort)",
+    risk: "Marks candidate as release-qualified in project provenance",
+    riskZh: "在项目溯源记录中将该候选版本标记为已通过发布验证",
+    reversible: "Audit record is permanent (can be superseded by a newer review)",
+    reversibleZh: "审计记录不可篡改（可通过新评审覆盖）",
+  });
+}
+function openApprovalSheet(spec) {
+  state.pendingApproval = spec;
+  // Note: Host resolves safety tier strictly from ToolRegistry — NEVER inside caller arguments!
+  const impact = document.getElementById("approvalImpactCard");
+  impact.innerHTML = `
+    <span class="imp-k">${zh() ? "请求操作" : "Action"}</span><span class="imp-v">${zh() ? spec.actionZh : spec.action}</span>
+    <span class="imp-k">${zh() ? "目标对象" : "Target"}</span><span class="imp-v">${spec.target}</span>
+    <span class="imp-k">${zh() ? "影响范围" : "Risk & Scope"}</span><span class="imp-v">${zh() ? spec.riskZh : spec.risk}</span>
+    <span class="imp-k">${zh() ? "可撤销性" : "Reversible"}</span><span class="imp-v">${zh() ? spec.reversibleZh : spec.reversible}</span>
+  `;
+  document.getElementById("approvalPayload").textContent = JSON.stringify({ tool: spec.tool, arguments: spec.args }, null, 2);
+  document.getElementById("approvalOrigin").textContent = `${zh() ? "来源" : "Requested by"}: ${curRuntime().label} · ${state.agentModel}`;
+  document.getElementById("approvalTimeoutChip").textContent = zh() ? "默认拒绝 · 09:58" : "Default deny · 09:58";
+  state.messages.push({ type: "approval", tool: spec.tool, state: "Waiting" });
+  renderAgentPanel();
+  document.getElementById("approvalModal").classList.add("open");
+}
+function resolveApproval(allow) {
+  document.getElementById("approvalModal").classList.remove("open");
+  const last = [...state.messages].reverse().find(m => m.type === "approval" && m.state === "Waiting");
+  if (last) last.state = allow ? "Approved" : "Denied";
+  document.getElementById("statusMsg").textContent = allow
+    ? (zh() ? `已批准 ${state.pendingApproval?.tool}` : `Approved ${state.pendingApproval?.tool}`)
+    : (zh() ? `已拒绝 ${state.pendingApproval?.tool}` : `Denied ${state.pendingApproval?.tool}`);
+  state.pendingApproval = null;
+  renderAll();
+}
+function applyTranslations() {
+  document.querySelectorAll("[data-i18n]").forEach(el => { if (I18N[state.lang][el.dataset.i18n]) el.textContent = I18N[state.lang][el.dataset.i18n]; });
+  document.getElementById("btnLang").textContent = state.lang === "en" ? "中文" : "EN";
+  document.getElementById("btnTheme").textContent = state.theme === "dark" ? t("light") : t("dark");
+  document.getElementById("chatInput").placeholder = t("placeholder");
+  document.getElementById("statusMsg").textContent = t("ready");
+  const stAgent = document.getElementById("statusAgent");
+  if (state.agentConnected) {
+    stAgent.style.color = "var(--ok)";
+    stAgent.textContent = zh() ? `● 已连接 ${curRuntime().label}` : `● ${curRuntime().label} connected`;
+  } else {
+    stAgent.style.color = "var(--ink-muted)";
+    stAgent.textContent = zh() ? "○ 离线模式 · 未连接智能体" : "○ Offline · No agent connected";
+  }
+  const themeLbl = state.theme === "dark" ? t("dark") : t("light");
+  document.getElementById("statusCtx").textContent = `${curRobot().name} · ${themeLbl}`;
+}
+function renderAll() {
+  document.documentElement.dataset.theme = state.theme;
+  applyTranslations();
+  renderPipeline();
+  renderSubbar();
+  renderWorkspace();
+  renderAgentPanel();
+}
+
+document.getElementById("btnTheme").onclick = () => { state.theme = state.theme === "dark" ? "light" : "dark"; renderAll(); };
+document.getElementById("btnLang").onclick = () => { state.lang = state.lang === "en" ? "zh" : "en"; renderAll(); };
+document.getElementById("btnAgentSetup").onclick = openOnboarding;
+document.getElementById("btnChatConfig").onclick = openOnboarding;
+document.getElementById("btnAgentToggle").onclick = () => {
+  if (state.page === "onboarding") { state.page = state.lastWorkPage || "scene"; state.agentOpen = true; }
+  else state.agentOpen = !state.agentOpen;
+  renderAll();
+};
+document.getElementById("btnAgentClose").onclick = () => { state.agentOpen = false; renderAll(); };
+document.getElementById("btnDockToggle").onclick = () => { state.dock = state.dock === "side" ? "bottom" : "side"; renderAll(); };
+document.getElementById("btnApprovalDeny").onclick = () => resolveApproval(false);
+document.getElementById("btnApprovalAllow").onclick = () => resolveApproval(true);
+document.getElementById("chatForm").onsubmit = (e) => {
+  e.preventDefault();
+  const inp = document.getElementById("chatInput"); const text = inp.value.trim(); if (!text) return; inp.value = "";
+  if (/chair|椅子/i.test(text)) { triggerDisambiguateDemo(); return; }
+  if (/dds|preflight|hardware/i.test(text)) { openHardwareApproval(); return; }
+  state.messages.push({ type: "msg", role: "user", text });
+  state.messages.push({ type: "tools", items: [{ name: `${state.page}.get_state()`, status: "ok", detail: "read" }, { name: `${state.page}.patch(...)`, status: "ok", detail: "staged" }] });
+  state.messages.push({ type: "msg", role: "assistant", speaker: "Studio Agent", text: `Executed over configured **${curRuntime().label}** (\`${state.agentModel}\`). Staged reversible diff with 0 validation issues.` });
+  renderAll();
+};
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && state.pendingApproval) { resolveApproval(false); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key >= "1" && e.key <= "5") { e.preventDefault(); state.page = ["robot","scene","task","run","evidence"][Number(e.key)-1]; renderAll(); }
+  else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") { e.preventDefault(); state.agentOpen = !state.agentOpen; renderAll(); }
+  else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "l") { e.preventDefault(); state.theme = state.theme === "dark" ? "light" : "dark"; renderAll(); }
+});
+
+function applyHashPreset() {
+  const h = location.hash.replace("#", "");
+  if (h === "agent-onboarding") {
+    state.page = "onboarding"; state.agentConnected = true; state.agentAdvancedOpen = true;
+  } else if (h === "agent-onboarding-unconnected") {
+    state.page = "onboarding"; state.agentConnected = false; state.agentRuntime = "codex"; state.agentAdvancedOpen = false;
+  } else if (h === "robot-pulldown") {
+    state.page = "robot"; state.robotInspectorTab = "setup"; state.agentOpen = true; state.dock = "side";
+  } else if (h === "robot-fk-joints") {
+    state.page = "robot"; state.robotInspectorTab = "joints"; state.agentOpen = true; state.dock = "side";
+    state.overlays = { axes: true, colliders: true, fov: true };
+    state.fkJoints.left_shoulder_pitch.val = 0.34;
+    state.fkJoints.left_elbow_pitch.val = 0.62;
+    state.fkJoints.gripper_left_finger.val = 0.040;
+    state.messages = [
+      { type: "msg", role: "user", text: "Test left arm forward reach pose and open the gripper near max travel." },
+      { type: "tools", items: [
+        { name: "robot.set_joint_positions(...)", status: "ok", detail: "clamped to URDF" },
+        { name: "robot.highlight_joints(['left_shoulder_pitch'])", status: "ok", detail: "focused" },
+      ]},
+      { type: "msg", role: "assistant", speaker: "Studio Agent", text: "Updated FK preview to `left_shoulder_pitch = +0.34 rad`, `left_elbow_pitch = +0.62 rad`, and `gripper_left_finger = 0.040 m` (amber near-limit warning active)." },
+    ];
+  } else if (h === "robot-zh-light") {
+    state.page = "robot"; state.robotInspectorTab = "setup"; state.lang = "zh"; state.theme = "light"; state.agentOpen = true;
+    state.messages = [
+      { type: "msg", role: "user", text: "在 Adora Nano 前方搭建一个客厅：放一张茶几、两把椅子，并在可达范围内放置 3 个可抓取方块。" },
+      { type: "tools", items: [
+        { name: "scene.get_state()", status: "ok", detail: "6×4 m · Nano @ (0,0,0°)" },
+        { name: "scene.create_asset(×5)", status: "ok", detail: "茶几、椅子、3 个方块" },
+        { name: "scene.patch(6 ops)", status: "ok", detail: "已放置 6 个物体" },
+        { name: "scene.validate()", status: "ok", detail: "0 冲突 · 均在可达范围" },
+      ]},
+      { type: "msg", role: "assistant", speaker: "Studio 智能体", text: "已创建 5 个参数化资产并在 **Adora Nano** 起点周围放置 6 个实例，已自动修正 Chair 1 与茶几桌腿 6 cm 重叠问题。" },
+      { type: "preview", tx: "tx-01", summary: "客厅 r1 · 6 个物体 · 0 碰撞 · 3 个方块均在 0.85 m 范围内", applied: true },
+    ];
+  } else if (h === "scene-empty") {
+    state.page = "scene"; state.sceneMode = "empty"; state.agentOpen = true;
+    state.messages = [{ type: "msg", role: "assistant", speaker: "Studio Agent", text: "You're on **Step 2 · Scene** (`Untitled room`, 0 objects). Tell me what environment to build — I'll create missing assets, place objects around **Adora Nano**, and optimize clearances — or click **Skip** to use the built-in room." }];
+  } else if (h === "scene-populated") {
+    state.page = "scene"; state.sceneMode = "populated"; state.agentOpen = true; state.dock = "side";
+    state.overlays = { axes: true, colliders: true, fov: true };
+  } else if (h === "scene-bottom") {
+    state.page = "scene"; state.sceneMode = "populated"; state.agentOpen = true; state.dock = "bottom";
+    state.messages = [];
+    triggerDisambiguateDemo();
+  } else if (h === "task-bound") {
+    state.page = "task"; state.sceneMode = "populated"; state.taskPrepared = true; state.agentOpen = true;
+  } else if (h === "run-preflight") {
+    state.page = "run"; state.submode.run = "simulation"; state.sceneMode = "populated"; state.taskPrepared = false; state.agentOpen = true;
+    state.messages = [
+      { type: "msg", role: "assistant", speaker: "Studio Agent", text: "2 of 3 pre-flight checks pass (`Adora Nano` and `Living room r1`). Click **Prepare Reference Task** or ask me to bind and prepare a controller for **Red cube → Coffee table tabletop**." },
+    ];
+  } else if (h === "run-active") {
+    state.page = "run"; state.submode.run = "simulation"; state.sceneMode = "populated"; state.taskPrepared = true; state.simRunning = true; state.simTick = 640; state.agentOpen = true;
+    state.messages = [
+      { type: "msg", role: "user", text: "Start a local Nexus run with full RGB + robot trace capture." },
+      { type: "tools", items: [
+        { name: "run.start_simulation(worker='local')", status: "ok", detail: "Metal · 1.00× RTF" },
+      ]},
+      { type: "msg", role: "assistant", speaker: "Studio Agent", text: "Simulation running at **30.0 FPS (1.00× RTF)** with Head + Wrist RGB capture active. Click **Stop All (E-Stop)** anytime to interrupt." },
+    ];
+  } else if (h === "run-experiments") {
+    state.page = "run"; state.submode.run = "experiments"; state.sceneMode = "populated"; state.taskPrepared = true; state.agentOpen = true;
+    state.messages = [
+      { type: "msg", role: "user", text: "Run a 6-seed robustness sweep across layout & friction perturbations on mac-studio-lab." },
+      { type: "tools", items: [
+        { name: "run.configure_experiment(seeds=6)", status: "ok", detail: "≤ 8 auto-run limit" },
+        { name: "run.start_batch(worker='studio')", status: "ok", detail: "4/6 done · 75% pass" },
+      ]},
+      { type: "msg", role: "assistant", speaker: "Studio Agent", text: "Batch running on `mac-studio-lab` (4/6 finished). `trial-102` failed at tick 412 with a Chair 2 contact — click **Inspect →** to review replay." },
+    ];
+  } else if (h === "evidence-replay") {
+    state.page = "evidence"; state.submode.evidence = "trials"; state.sceneMode = "populated"; state.taskPrepared = true; state.runCount = 1; state.lastVerdict = "failed"; state.replayTick = 412; state.agentOpen = true;
+    state.messages = [];
+    triggerEvidenceDiagnosis();
+  } else if (h === "evidence-compare") {
+    state.page = "evidence"; state.submode.evidence = "compare"; state.sceneMode = "populated"; state.taskPrepared = true; state.runCount = 2; state.lastVerdict = "passed"; state.agentOpen = true;
+    state.messages = [
+      { type: "tools", items: [
+        { name: "evidence.compare_trials('trial-001','trial-002')", status: "ok", detail: "0 collisions · +0.28 m" },
+      ]},
+      { type: "msg", role: "assistant", speaker: "Studio Agent", text: "Shifting **Chair 2** `+0.25 m X` eliminated the 48.2 N tick-412 collision (`trial-001`) and lifted minimum wheel clearance to **0.28 m**, allowing all 3 cubes to settle cleanly (`trial-002`)." },
+    ];
+  } else if (h === "evidence-approval") {
+    state.page = "evidence"; state.submode.evidence = "trials"; state.sceneMode = "populated"; state.taskPrepared = true; state.runCount = 1; state.lastVerdict = "failed"; state.replayTick = 412; state.agentOpen = true;
+    state.messages = [];
+    triggerEvidenceDiagnosis();
+    openHardwareApproval();
+  }
+}
+applyHashPreset();
+renderAll();
+</script>
+</body>
+</html>

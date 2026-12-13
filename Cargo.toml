@@ -1,0 +1,105 @@
+[workspace]
+resolver = "2"
+members = [".", "crates/dorobot-ux", "crates/dorobot-types", "crates/dorobot-studio-core", "crates/dorobot-studio-plugin", "crates/dorobot-agent-bridge", "crates/dorobot-nexus-native", "plugins/aisle"]
+default-members = ["."]
+
+[package]
+name = "aisle-studio"
+version = "0.1.0-rc.2"
+edition = "2021"
+description = "Native AISLE robotics workbench for Nexus simulation"
+
+[dependencies]
+makepad-widgets.workspace = true
+dorobot-studio-core = { path = "crates/dorobot-studio-core", default-features = false }
+dorobot-studio-plugin = { path = "crates/dorobot-studio-plugin" }
+dorobot-agent-bridge = { path = "crates/dorobot-agent-bridge" }
+dorobot-plugin-aisle = { path = "plugins/aisle" }
+serde_json.workspace = true
+
+[features]
+default = ["video"]
+video = ["dorobot-studio-core/video"]
+telemetry = ["dorobot-studio-core/telemetry"]
+
+[workspace.package]
+version = "0.1.0-rc.2"
+edition = "2021"
+license = "MIT"
+authors = ["dorobot team"]
+
+[workspace.dependencies]
+# Internal crates
+dorobot-types = { path = "crates/dorobot-types" }
+# The shared visual language: tokens + custom-drawn widgets.
+dorobot-ux = { path = "crates/dorobot-ux" }
+
+# Makepad (pinned to upstream main with latest Relax JIT)
+makepad-widgets = { path = "D:/robot/makepad-pinned/widgets", default-features = false, features = ["data", "dock", "glass", "nav_menus", "command_palette"] }
+# Pinned by rev: the makepad-dev branch carries the dev-script port.
+# theme-hook: exposes mod.widgets.shell.* tokens and script_mod_with_theme,
+# which is how dorobot-flex supplies the nexus palette to the shell chrome.
+makepad-app-shell = { path = "vendor/makepad-app-shell" }
+
+# Rerun viewer, optional and off by default (see dorobot-studio's `rerun`
+# feature). Taken from crates.io rather than the monorepo: a git rev would make
+# every clone fetch the whole rerun repo just to resolve a dependency that is
+# not built. 0.28 is the line the local checkout sat on.
+rerun = { version = "0.28", default-features = false, features = ["sdk"] }
+
+# Dora
+dora-node-api = "0.3"
+
+# Async & threading
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
+crossbeam-channel = "0.5"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Data loading
+parquet = { version = "56.1", default-features = false, features = ["arrow", "snap"] }
+
+# Video decoding
+# The pinned Makepad JIT supplies bitflags 2.10; ffmpeg-next 8.1 needs 2.11.
+ffmpeg-next = "=8.0.0"
+
+# Utilities
+parking_lot = "0.12"
+log = "0.4"
+env_logger = "0.11"
+anyhow = "1"
+thiserror = "1"
+
+# URDF visualization (optional)
+kiss3d = "0.35"
+urdf-rs = "0.8"
+mesh-loader = "0.1"
+
+[patch."https://github.com/dorobot-org/makepad-urdf-viewer"]
+makepad-urdf-player = { path = "vendor/makepad-urdf-player" }
+
+# 网格法线计算在未优化的开发构建中会阻塞数秒，模型库单独启用优化。
+[profile.dev.package.makepad-urdf-player]
+opt-level = 2
+
+[profile.dev.package.stl_io]
+opt-level = 2
+
+# The Nexus kernels in this crate are GPU shaders that also run as plain Rust on the CPU fallback
+# backend (every machine without Metal). Two settings keep that fallback correct:
+# - opt-level 0. On the CPU each lane of a workgroup is a coroutine that holds its own `&mut` to
+#   memory the other lanes write between barriers. An optimized build keeps values across a
+#   barrier: the multibody solver is wrong from the second physics step and NaN by the fourth
+#   (measured with opt-level 2 and with the release default). Unoptimized, the CPU backend gives
+#   the same joint motion as Metal, at about 0.5 s per 10 ms physics step. Metal is not affected
+#   either way. Before raising this, run `cargo test -p dorobot-nexus-native --test cpu_backend`
+#   and the crate's other tests with DOROBOT_NEXUS_FORCE_CPU=1.
+# - no overflow checks. The kernels' hashes and colour masks wrap on purpose, as on the GPU.
+[profile.dev.package.nexus_rbd_shaders3d]
+opt-level = 0
+overflow-checks = false
+
+[profile.release.package.nexus_rbd_shaders3d]
+opt-level = 0

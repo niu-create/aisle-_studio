@@ -1,0 +1,14 @@
+[package]
+name = "dorobot-plugin-aisle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dorobot-nexus-native = { path = "../../crates/dorobot-nexus-native" }
+dorobot-studio-core = { path = "../../crates/dorobot-studio-core", default-features = false }
+dorobot-studio-plugin = { path = "../../crates/dorobot-studio-plugin" }
+dorobot-ux = { workspace = true }
+makepad-urdf-player = { git = "https://github.com/dorobot-org/makepad-urdf-viewer", rev = "283d303df6d3e158bac2c281a190ac1f749b5bd5" }
+serde.workspace = true
+serde_json.workspace = true

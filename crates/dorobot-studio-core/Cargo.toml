@@ -1,0 +1,56 @@
+[package]
+name = "dorobot-studio-core"
+version.workspace = true
+edition = "2021"
+description = "DoRobot Studio with Flex Layout Shell"
+
+[dependencies]
+# Workspace dependencies
+dorobot-types = { workspace = true }
+dorobot-agent-bridge = { path = "../dorobot-agent-bridge" }
+dorobot-nexus-native = { path = "../dorobot-nexus-native" }
+
+# Makepad
+makepad-widgets = { workspace = true }
+# The shared visual language: tokens, faces and the widget kit.
+dorobot-ux = { workspace = true }
+makepad-app-shell = { workspace = true }
+# Local WIP clone already ported to makepad dev; upstream still targets rik
+makepad-urdf-player = { git = "https://github.com/dorobot-org/makepad-urdf-viewer", rev = "283d303df6d3e158bac2c281a190ac1f749b5bd5" }
+
+# Logging
+log = { workspace = true }
+env_logger = { workspace = true }
+
+# Data loading
+parquet = { workspace = true }
+arrow-array = "56"
+arrow-schema = "56"
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2 = "0.10"
+tempfile = "3"
+fastrand = "2"
+glam = "0.29"
+gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+earcutr = "0.4"
+urdf-rs = "0.9"
+
+# Error handling
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+libc = "0.2"
+zenoh = { version = "=1.10.2", default-features = false, features = ["transport_tcp"], optional = true }
+
+# Video decoding (optional)
+ffmpeg-next = { workspace = true, optional = true }
+
+[features]
+default = ["video"]
+video = ["ffmpeg-next"]
+telemetry = ["dep:zenoh"]
+
+[dependencies.image]
+version = "0.25.10"
+default-features = false
+features = ["png", "jpeg"]

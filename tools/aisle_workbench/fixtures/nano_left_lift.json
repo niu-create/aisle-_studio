@@ -1,0 +1,382 @@
+{
+  "schema": "aisle-studio-task-v2",
+  "scene": {
+    "id": "nano-left-verified-lift",
+    "revision": 1,
+    "parent": null,
+    "name": "Nano 左臂固定方块 · 夹起保持",
+    "room_m": [
+      4.0,
+      4.0
+    ],
+    "instances": [
+      {
+        "id": "object-ground-black-1211",
+        "name": "黑色长方块",
+        "asset": {
+          "id": "asset-ground-black-1211",
+          "revision": 1
+        },
+        "position_m": [
+          0.0786364667910705,
+          0.10074854985288274,
+          0.24930633819791007
+        ],
+        "yaw_deg": 80.21409131831524,
+        "support": null
+      },
+      {
+        "id": "object-4c40223d0b8c5abcbd3ea0bd3b6bfedd",
+        "name": "Workbench table",
+        "asset": {
+          "id": "probe-asset-HpDPTa",
+          "revision": 1
+        },
+        "position_m": [
+          0.0786364667910705,
+          0.11474854985288274,
+          0
+        ],
+        "yaw_deg": 0,
+        "support": null
+      }
+    ],
+    "edit_history": []
+  },
+  "assets": [
+    {
+      "id": "asset-ground-black-1211",
+      "revision": 1,
+      "name": "地面黑色长方块",
+      "category": "box",
+      "photos": {},
+      "dimensions": [
+        {
+          "value": 0.03114834800362587,
+          "unit": "m",
+          "provenance": {
+            "source": "suggested",
+            "photo": "4fd5c56b801216192fecc3ec6880d1e383aa40df973e69e113c5ca1f592dbafe",
+            "provider": "rgbd",
+            "model": "local-floor-fit",
+            "request_sha256": "4fd5c56b801216192fecc3ec6880d1e383aa40df973e69e113c5ca1f592dbafe"
+          }
+        },
+        {
+          "value": 0.014109257608652115,
+          "unit": "m",
+          "provenance": {
+            "source": "suggested",
+            "photo": "4fd5c56b801216192fecc3ec6880d1e383aa40df973e69e113c5ca1f592dbafe",
+            "provider": "rgbd",
+            "model": "local-floor-fit",
+            "request_sha256": "4fd5c56b801216192fecc3ec6880d1e383aa40df973e69e113c5ca1f592dbafe"
+          }
+        },
+        {
+          "value": 0.030085106020699453,
+          "unit": "m",
+          "provenance": {
+            "source": "suggested",
+            "photo": "4fd5c56b801216192fecc3ec6880d1e383aa40df973e69e113c5ca1f592dbafe",
+            "provider": "rgbd",
+            "model": "local-floor-fit",
+            "request_sha256": "4fd5c56b801216192fecc3ec6880d1e383aa40df973e69e113c5ca1f592dbafe"
+          }
+        }
+      ],
+      "physics": {
+        "material": {
+          "value": "Unspecified",
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "appearance": {
+          "value": "neutral",
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        "friction": {
+          "value": 0.75,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "restitution": {
+          "value": 0.0,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "movable": {
+          "value": true,
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        "graspable": {
+          "value": true,
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        "surface_name": {
+          "value": "tabletop",
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "mass_kg": {
+          "value": 0.02,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "shape": "box",
+        "top_thickness_m": {
+          "value": 0.035,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "leg_width_m": {
+          "value": 0.045,
+          "provenance": {
+            "source": "default"
+          }
+        }
+      },
+      "geometry": {
+        "colliders": [
+          {
+            "name": "body",
+            "center_m": [
+              0,
+              0,
+              0.015042553010349726
+            ],
+            "size_m": [
+              0.03114834800362587,
+              0.014109257608652115,
+              0.030085106020699453
+            ]
+          }
+        ],
+        "surfaces": []
+      },
+      "photo_fit": {
+        "kind": "box",
+        "appearance": "neutral",
+        "srgb": [
+          12,
+          17,
+          18
+        ],
+        "values": [
+          31.14834800362587,
+          14.109257608652115,
+          30.085106020699453,
+          0,
+          0,
+          0,
+          0
+        ],
+        "sources": [
+          "depth",
+          "depth",
+          "depth",
+          "default",
+          "default",
+          "default",
+          "default"
+        ],
+        "capture_sha256": "4fd5c56b801216192fecc3ec6880d1e383aa40df973e69e113c5ca1f592dbafe"
+      }
+    },
+    {
+      "id": "probe-asset-HpDPTa",
+      "revision": 1,
+      "name": "Workbench table",
+      "category": "Furniture",
+      "photos": {},
+      "dimensions": [
+        {
+          "value": 0.1,
+          "unit": "m",
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        {
+          "value": 0.08,
+          "unit": "m",
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        {
+          "value": 0.24930633819791007,
+          "unit": "m",
+          "provenance": {
+            "source": "operator"
+          }
+        }
+      ],
+      "physics": {
+        "material": {
+          "value": "Unspecified",
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "appearance": {
+          "value": "wood",
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        "friction": {
+          "value": 0.7,
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        "restitution": {
+          "value": 0.0,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "movable": {
+          "value": false,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "graspable": {
+          "value": false,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "surface_name": {
+          "value": "tabletop",
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "mass_kg": {
+          "value": null,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "shape": "four_leg_table",
+        "top_thickness_m": {
+          "value": 0.01939049297094856,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "leg_width_m": {
+          "value": 0.045,
+          "provenance": {
+            "source": "default"
+          }
+        }
+      },
+      "geometry": {
+        "colliders": [
+          {
+            "name": "top",
+            "center_m": [
+              0.0,
+              0.0,
+              0.23961109171243575
+            ],
+            "size_m": [
+              0.09999999999999999,
+              0.08,
+              0.01939049297094856
+            ]
+          },
+          {
+            "name": "leg-front-left",
+            "center_m": [
+              0.047749999999999994,
+              0.037,
+              0.11495792261348074
+            ],
+            "size_m": [
+              0.0045,
+              0.006,
+              0.22991584522696148
+            ]
+          },
+          {
+            "name": "leg-front-right",
+            "center_m": [
+              0.047749999999999994,
+              -0.037,
+              0.11495792261348074
+            ],
+            "size_m": [
+              0.0045,
+              0.006,
+              0.22991584522696148
+            ]
+          },
+          {
+            "name": "leg-back-left",
+            "center_m": [
+              -0.047749999999999994,
+              0.037,
+              0.11495792261348074
+            ],
+            "size_m": [
+              0.0045,
+              0.006,
+              0.22991584522696148
+            ]
+          },
+          {
+            "name": "leg-back-right",
+            "center_m": [
+              -0.047749999999999994,
+              -0.037,
+              0.11495792261348074
+            ],
+            "size_m": [
+              0.0045,
+              0.006,
+              0.22991584522696148
+            ]
+          }
+        ],
+        "surfaces": [
+          {
+            "name": "tabletop",
+            "center_m": [
+              0.0,
+              0.0,
+              0.24930633819791007
+            ],
+            "size_m": [
+              0.1,
+              0.08
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "robot": "Nano",
+  "instruction": "用 Nano 左臂夹起支撑台上的黑色方块并保持一秒。",
+  "target_objects": [
+    "黑色长方块"
+  ],
+  "target_surfaces": [],
+  "record_video": true
+}

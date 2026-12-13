@@ -1,0 +1,376 @@
+{
+  "schema": "aisle-studio-task-v2",
+  "scene": {
+    "id": "nano-left-black-block-place",
+    "revision": 1,
+    "parent": null,
+    "name": "左臂黑块定点抓放",
+    "room_m": [
+      4.0,
+      4.0
+    ],
+    "instances": [
+      {
+        "id": "left-place-black-cube-28mm-instance",
+        "name": "黑色方块",
+        "asset": {
+          "id": "left-place-black-cube-28mm",
+          "revision": 1
+        },
+        "position_m": [
+          0.0786364667910705,
+          0.10074854985288274,
+          0.24930633819791007
+        ],
+        "yaw_deg": 80.21409131831524,
+        "support": null
+      },
+      {
+        "id": "left-place-worktable-instance",
+        "name": "Workbench table",
+        "asset": {
+          "id": "left-place-worktable",
+          "revision": 1
+        },
+        "position_m": [
+          0.05691099682155979,
+          0.1196092972955496,
+          0
+        ],
+        "yaw_deg": 0,
+        "support": null
+      }
+    ],
+    "edit_history": []
+  },
+  "assets": [
+    {
+      "id": "left-place-black-cube-28mm",
+      "revision": 1,
+      "name": "黑色方块",
+      "category": "box",
+      "photos": {},
+      "dimensions": [
+        {
+          "value": 0.028,
+          "unit": "m",
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        {
+          "value": 0.028,
+          "unit": "m",
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        {
+          "value": 0.028,
+          "unit": "m",
+          "provenance": {
+            "source": "operator"
+          }
+        }
+      ],
+      "physics": {
+        "material": {
+          "value": "Unspecified",
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "appearance": {
+          "value": "neutral",
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        "friction": {
+          "value": 0.75,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "restitution": {
+          "value": 0.0,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "movable": {
+          "value": true,
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        "graspable": {
+          "value": true,
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        "surface_name": {
+          "value": "tabletop",
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "mass_kg": {
+          "value": 0.03320575433608048,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "shape": "box",
+        "top_thickness_m": {
+          "value": 0.035,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "leg_width_m": {
+          "value": 0.045,
+          "provenance": {
+            "source": "default"
+          }
+        }
+      },
+      "geometry": {
+        "colliders": [
+          {
+            "name": "body",
+            "center_m": [
+              0,
+              0,
+              0.014
+            ],
+            "size_m": [
+              0.028,
+              0.028,
+              0.028
+            ]
+          }
+        ],
+        "surfaces": []
+      },
+      "photo_fit": {
+        "kind": "box",
+        "appearance": "neutral",
+        "srgb": [
+          12,
+          17,
+          18
+        ],
+        "values": [
+          28,
+          28,
+          28,
+          0,
+          0,
+          0,
+          0
+        ],
+        "sources": [
+          "default",
+          "default",
+          "default",
+          "default",
+          "default",
+          "default",
+          "default"
+        ],
+        "capture_sha256": "4fd5c56b801216192fecc3ec6880d1e383aa40df973e69e113c5ca1f592dbafe"
+      }
+    },
+    {
+      "id": "left-place-worktable",
+      "revision": 1,
+      "name": "Workbench table",
+      "category": "Furniture",
+      "photos": {},
+      "dimensions": [
+        {
+          "value": 0.10345093993902142,
+          "unit": "m",
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        {
+          "value": 0.08,
+          "unit": "m",
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        {
+          "value": 0.24930633819791007,
+          "unit": "m",
+          "provenance": {
+            "source": "operator"
+          }
+        }
+      ],
+      "physics": {
+        "material": {
+          "value": "Unspecified",
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "appearance": {
+          "value": "wood",
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        "friction": {
+          "value": 0.7,
+          "provenance": {
+            "source": "operator"
+          }
+        },
+        "restitution": {
+          "value": 0.0,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "movable": {
+          "value": false,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "graspable": {
+          "value": false,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "surface_name": {
+          "value": "tabletop",
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "mass_kg": {
+          "value": null,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "shape": "four_leg_table",
+        "top_thickness_m": {
+          "value": 0.01939049297094856,
+          "provenance": {
+            "source": "default"
+          }
+        },
+        "leg_width_m": {
+          "value": 0.045,
+          "provenance": {
+            "source": "default"
+          }
+        }
+      },
+      "geometry": {
+        "colliders": [
+          {
+            "name": "top",
+            "center_m": [
+              0.0,
+              0.0,
+              0.23961109171243575
+            ],
+            "size_m": [
+              0.10345093993902142,
+              0.08,
+              0.01939049297094856
+            ]
+          },
+          {
+            "name": "leg-front-left",
+            "center_m": [
+              0.04947546996951071,
+              0.037,
+              0.11495792261348074
+            ],
+            "size_m": [
+              0.0045,
+              0.006,
+              0.22991584522696148
+            ]
+          },
+          {
+            "name": "leg-front-right",
+            "center_m": [
+              0.04947546996951071,
+              -0.037,
+              0.11495792261348074
+            ],
+            "size_m": [
+              0.0045,
+              0.006,
+              0.22991584522696148
+            ]
+          },
+          {
+            "name": "leg-back-left",
+            "center_m": [
+              -0.04947546996951071,
+              0.037,
+              0.11495792261348074
+            ],
+            "size_m": [
+              0.0045,
+              0.006,
+              0.22991584522696148
+            ]
+          },
+          {
+            "name": "leg-back-right",
+            "center_m": [
+              -0.04947546996951071,
+              -0.037,
+              0.11495792261348074
+            ],
+            "size_m": [
+              0.0045,
+              0.006,
+              0.22991584522696148
+            ]
+          }
+        ],
+        "surfaces": [
+          {
+            "name": "tabletop",
+            "center_m": [
+              0.0,
+              0.0,
+              0.24930633819791007
+            ],
+            "size_m": [
+              0.10345093993902142,
+              0.08
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "robot": "Nano",
+  "instruction": "用左臂夹起黑色方块，搬至桌面指定落点，松爪后撤离。",
+  "target_objects": [
+    "黑色方块"
+  ],
+  "target_surfaces": [
+    "Workbench table / tabletop"
+  ],
+  "record_video": true,
+  "placement_offset_m": [
+    -0.021725469969510712,
+    0.0008607474426668565
+  ]
+}
