@@ -40,12 +40,12 @@ impl PhotoFit {
         let template = match self.kind.as_str() {
             "table" => AssetTemplate::Table { size_mm: [l,w,h], thickness_mm: None, leg_mm: None },
             "box" => AssetTemplate::Box { size_mm: [l,w,h], mass_g: Some(20.) },
-            "floor" | "wall" | "fixture" if self.ai_origin.is_some() =>
+            "floor" | "wall" | "inferred_wall" | "inferred_door" | "fixture" if self.ai_origin.is_some() =>
                 AssetTemplate::Box { size_mm: [l,w,h], mass_g: None },
             _ => anyhow::bail!("Unsupported photo model"),
         };
         let mut asset = template.build(if self.kind == "table" { "Photo table" } else { "Photo box" })?;
-        if matches!(self.kind.as_str(), "floor" | "wall" | "fixture") {
+        if matches!(self.kind.as_str(), "floor" | "wall" | "inferred_wall" | "inferred_door" | "fixture") {
             asset.category = self.kind.clone();
         }
         for (dimension, source) in asset.dimensions.iter_mut().flatten().zip(&self.sources) {

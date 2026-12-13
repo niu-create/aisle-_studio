@@ -489,12 +489,12 @@ script_mod! {
                 tree_grip := SolidView{height:4 width:Fill draw_bg.color:#(theme_rgb(0x141519, 0xDCE0E8))}
                 Strip{height:30 spacing:5 padding:Inset{left:8 right:6} Icon{width:15 height:15 icon_walk:Walk{width:13 height:13} draw_icon +:{svg:crate_resource("self:resources/modeling/object.svg") color:#(theme_rgb(0x64B5FF, 0x007AFF))}}
                     properties_title := Heading{width:Fill max_lines:1 text_overflow:Ellipsis text:"Properties"}
-                    top_height := Txt{visible:false width:Fit max_lines:1}
                     object_actions := Row{width:Fit height:Fit spacing:2
                         focus_object := Command{height:24 padding:Inset{left:6 right:6 top:2 bottom:2} text:"Frame" a11y_name:"Frame selected object"}
                         hide_object := Command{height:24 padding:Inset{left:6 right:6 top:2 bottom:2} text:"Hide" a11y_name:"Toggle visibility of selected object"}
                         duplicate := Glyph{width:24 height:24 a11y_name:"Duplicate object" draw_icon.svg:crate_resource("self:resources/modeling/duplicate.svg")}
                         remove := Glyph{width:24 height:24 a11y_name:"Delete object" draw_icon.svg:crate_resource("self:resources/modeling/delete.svg")}}}
+                top_height := Txt{visible:false width:Fill max_lines:1 margin:Inset{left:8 right:6}}
                 View{width:Fill height:Fill flow:Right spacing:1
                     Panel{width:52 height:Fill flow:Down spacing:3 padding:Inset{top:4} align:Align{x:0.5} draw_bg.color:#(theme_rgb(0x1E2025, 0xEEF1F6))
                         props_object := ContextTab{text:"Object" a11y_name:"Object properties" draw_icon +:{svg:crate_resource("self:resources/modeling/object.svg") color:#(theme_rgb(0xE6A568, 0xC47626))}}

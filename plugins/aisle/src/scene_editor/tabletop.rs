@@ -125,6 +125,9 @@ impl SceneEditorPane {
                     instance.assembly = Some(shell_id.get_or_insert_with(|| id.clone()).clone());
                     instance.collection = Some("照片房间结构".into());
                 }
+                if matches!(item.kind.as_str(), "inferred_wall" | "inferred_door") {
+                    instance.collection = Some("AI 推测墙和门".into());
+                }
                 if item.kind == "table" { tables.push((item,id)); }
             }
             self.refresh(cx)?;
@@ -133,8 +136,8 @@ impl SceneEditorPane {
             if let Some([_, _, height]) = room {
                 self.scene_camera = Some(Camera::architectural(self.editor.scene.room_m, height/1000.));
                 let walls = items.iter().filter(|e| e.fit.kind == "wall").count();
-                let objects = items.iter().filter(|e| !matches!(e.fit.kind.as_str(), "wall" | "floor")).count();
-                self.note(cx, &format!("AI 已生成 {walls} 段可见墙体、{objects} 个物体。房间范围、尺寸和位置为估计值，未拍到的墙保持开放。可撤销或保存。"));
+                let inferred = items.iter().filter(|e| matches!(e.fit.kind.as_str(), "inferred_wall" | "inferred_door")).count();
+                self.note(cx, &format!("AI 已生成 {walls} 段可见墙体；另有 {inferred} 个推测构件。展开「AI 推测墙和门」可单独选中并删除。尺寸和位置为估计值。"));
                 return Ok(());
             }
             self.note(cx, &if ai_scene { format!("AI 已生成 {} 个物体。单张照片的尺寸和位置为估计值，可调整、撤销或保存。", items.len()) } else { "照片模型已加入场景，可撤销。保存场景后即可用于仿真。".into() });

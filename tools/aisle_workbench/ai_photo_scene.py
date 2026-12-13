@@ -30,8 +30,10 @@ item = record(dict(name=dict(type="string"), kind=dict(type="string", enum=["tab
                    parts=dict(type="array", items=part, maxItems=16)))
 wall = record(dict(side=dict(type="string", enum=["far", "left", "right", "near"]),
                    span=vector(2, number), srgb=rgb))
+opening = record(dict(side=wall["properties"]["side"], span=vector(2, number)))
 room_schema = record(dict(size_mm=vector(3, number), floor_visible=dict(type="boolean"),
-                          floor_srgb=rgb, walls=dict(type="array", items=wall, maxItems=16)))
+                          floor_srgb=rgb, openings=dict(type="array", items=opening, maxItems=16),
+                          walls=dict(type="array", items=wall, maxItems=16)))
 SCHEMA = record(dict(room={"anyOf": [room_schema, {"type": "null"}]},
                      objects=dict(type="array", items=item, maxItems=24)))
 PROMPT = """Reconstruct the visible indoor workspace in this single image for an editable 3D scene.
@@ -43,7 +45,8 @@ Include ONLY positively visible wall faces of the principal room. Never close th
 an unseen side; a corner normally has exactly two wall sides. The far wall is +X, near is -X,
 left is +Y, right is -Y. Each wall span is [start,end] in [0,1] along increasing Y for far/near
 or increasing X for left/right. Split around visible open doorways all the way to the floor,
-leaving gaps; omit occluded or uncertain continuations. Exclude walls/furniture in adjoining
+leaving gaps; also list each positively identified open doorway in openings with side and span.
+Do not predict invisible walls or doors; the editor handles those separately. Omit occluded or uncertain continuations. Exclude walls/furniture in adjoining
 rooms seen through a doorway. Mark floor_visible only for a visible main room floor. Empty
 rooms can have zero objects. Do not generate the shell again as objects.
 Prioritize the 8 largest useful furnishings; omit decorative clutter in busy rooms. Use simple solids for large furnishings unless a more detailed form matters. Return the JSON result directly.
@@ -75,35 +78,80 @@ def room_components(room, origin):
     # A fixed slab ends at ground level so floor-standing furniture remains at Z=0.
     if room["floor_visible"]:
         component("floor", "地面（估计范围）", [depth,width,10,0,0,-10,0], room["floor_srgb"])
-    seen = {}
-    names = {"far":"远侧墙", "near":"近侧墙", "left":"左侧墙", "right":"右侧墙"}
-    for wall in room["walls"]:
-        side = wall["side"]
-        lo, hi = wall["span"]
-        if side not in names or not 0 <= lo < hi <= 1:
-            raise ValueError("AI 返回了无效的可见墙段。")
-        spans = seen.setdefault(side, [])
-        if any(min(hi,b) > max(lo,a) for a,b in spans):
-            raise ValueError("同一面墙存在重复的墙段，请重试。")
-        spans.append((lo,hi))
-        thickness = WALL_MM
+    names = {"near":"近侧墙", "far":"远侧墙", "left":"左侧墙", "right":"右侧墙"}
+    observed = {side: [] for side in names}
+    openings = {side: [] for side in names}
+    for key, groups in (("walls", observed), ("openings", openings)):
+        for segment in room.get(key, []):
+            side = segment["side"]
+            lo, hi = segment["span"]
+            if side not in names or not 0 <= lo < hi <= 1:
+                raise ValueError("AI 返回了无效的墙段或门洞。")
+            if any(min(hi,b) > max(lo,a) for a,b,_ in groups[side]):
+                raise ValueError("同一侧的可见墙段或门洞重复。")
+            groups[side].append((lo, hi, segment.get("srgb")))
+    pieces = []
+    missing = []
+    for side in names:
+        # Use a common partition so a detected doorway always takes precedence over a wall.
+        cuts = sorted({0., 1., *(v for a,b,_ in observed[side]+openings[side] for v in (a,b))})
+        for lo, hi in zip(cuts, cuts[1:]):
+            mid = (lo+hi)/2
+            if any(a <= mid < b for a,b,_ in openings[side]):
+                continue
+            colour = next((rgb for a,b,rgb in observed[side] if a <= mid < b), None)
+            if colour is None:
+                missing.append((side,lo,hi))
+            else:
+                pieces.append((side,lo,hi,"wall",colour,0,height))
+
+    # One removable closed door, placed only in unobserved space with room for jambs.
+    # Prefer a wholly unseen side, then the near side (typically behind the photographer).
+    def length(gap):
+        side,lo,hi = gap
+        return (hi-lo)*(width if side in ("near","far") else depth)
+    candidates = [g for g in missing if length(g) >= 800 and height >= 1800]
+    door_gap = max(candidates, key=lambda g: (not observed[g[0]], g[0]=="near", length(g)), default=None)
+    neutral = [196,192,183]
+    for gap in missing:
+        side,lo,hi = gap
+        colour = observed[side][0][2] if observed[side] else neutral
+        if gap != door_gap:
+            pieces.append((side,lo,hi,"inferred_wall",colour,0,height))
+            continue
+        span_mm = width if side in ("near","far") else depth
+        door_width = min(900, length(gap)-120)
+        mid = (lo+hi)/2
+        a,b = mid-door_width/(2*span_mm), mid+door_width/(2*span_mm)
+        door_height = min(2050,height)
+        pieces.extend([(side,lo,a,"inferred_wall",colour,0,height),
+                       (side,b,hi,"inferred_wall",colour,0,height),
+                       (side,a,b,"inferred_door",[147,104,67],0,door_height)])
+        if height > door_height:
+            pieces.append((side,a,b,"inferred_wall",colour,door_height,height-door_height))
+
+    for side,lo,hi,kind,colour,z,h in pieces:
         mid = (hi+lo-1)/2
         if side in ("far","near"):
-            x = (depth-thickness)/2 * (1 if side=="far" else -1)
-            values = [thickness,(hi-lo)*width,height,x,mid*width,0,0]
+            x = (depth-WALL_MM)/2 * (1 if side=="far" else -1)
+            values = [WALL_MM,(hi-lo)*width,h,x,mid*width,z,0]
         else:
-            # Side walls meet the end walls edge to edge.
-            start, end = (lo-0.5)*depth, (hi-0.5)*depth
-            for other in room["walls"]:
-                endpoint = 1 if side=="left" else 0
-                if other["span"][0] <= endpoint <= other["span"][1]:
-                    if other["side"]=="near": start=max(start,-depth/2+thickness)
-                    if other["side"]=="far": end=min(end,depth/2-thickness)
+            start, end = (lo-.5)*depth, (hi-.5)*depth
+            endpoint = 1 if side=="left" else 0
+            for other,a,b,_,_,bottom,tall in pieces:
+                if a <= endpoint <= b and min(z+h,bottom+tall) > max(z,bottom):
+                    if other=="near": start=max(start,-depth/2+WALL_MM)
+                    if other=="far": end=min(end,depth/2-WALL_MM)
             if end <= start:
                 continue
-            y = (width-thickness)/2 * (1 if side=="left" else -1)
-            values = [end-start,thickness,height,(start+end)/2,y,0,0]
-        component("wall", names[side], values, wall["srgb"])
+            y = (width-WALL_MM)/2 * (1 if side=="left" else -1)
+            values = [end-start,WALL_MM,h,(start+end)/2,y,z,0]
+        name = names[side]
+        if kind == "inferred_door":
+            name = "推测门（" + name + "）"
+        elif kind == "inferred_wall":
+            name = "推测" + name + ("门楣" if z else "")
+        component(kind, name, values, colour)
     return result
 
 
@@ -151,11 +199,10 @@ def entries(objects, origin, room=None):
             c, s = abs(math.cos(angle)), abs(math.sin(angle))
             hx, hy = (c*l+s*w)/2, (s*l+c*w)/2
             depth, width, _ = room["size_mm"]
-            sides = {segment["side"] for segment in room["walls"]}
-            xmin = -depth/2 + hx + (WALL_MM if "near" in sides else 0)
-            xmax = depth/2 - hx - (WALL_MM if "far" in sides else 0)
-            ymin = -width/2 + hy + (WALL_MM if "right" in sides else 0)
-            ymax = width/2 - hy - (WALL_MM if "left" in sides else 0)
+            xmin = -depth/2 + hx + WALL_MM
+            xmax = depth/2 - hx - WALL_MM
+            ymin = -width/2 + hy + WALL_MM
+            ymax = width/2 - hy - WALL_MM
             if xmax < xmin or ymax < ymin:
                 raise ValueError(f"估计的{name}超出房间范围，请核对照片比例。")
             x, y = max(xmin, min(xmax, x)), max(ymin, min(ymax, y))
