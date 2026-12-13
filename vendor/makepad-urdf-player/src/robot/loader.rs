@@ -515,12 +515,12 @@ fn load_mesh_for_visual(
     // caller's assets directory.
     let relative = strip_uri_scheme(filename);
 
-    let full_path = format!("{}/{}", assets_base, relative);
+    let full_path = Path::new(assets_base).join(relative).to_string_lossy().into_owned();
     let filename_only = Path::new(relative)
         .file_name()
         .and_then(|f| f.to_str())
         .unwrap_or(relative);
-    let fallback_path = format!("{}/{}", assets_base, filename_only);
+    let fallback_path = Path::new(assets_base).join(filename_only).to_string_lossy().into_owned();
 
     let mesh_path = if Path::new(&full_path).exists() {
         full_path
