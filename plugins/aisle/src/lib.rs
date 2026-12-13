@@ -84,6 +84,7 @@ fn fixed_grasp_summary(result: &serde_json::Value, lang: dorobot_studio_core::i1
 mod evidence_panel;
 mod experiment;
 mod joint_inspector;
+pub mod octos_chat;
 mod qualification;
 pub mod replay_scrubber;
 mod run_panel;
@@ -127,6 +128,11 @@ const PAGES: &[PanelDescriptor] = &[
         title: "Evidence",
         legacy_screen: None,
     },
+    PanelDescriptor {
+        id: "aisle_octos",
+        title: "Octos",
+        legacy_screen: None,
+    },
 ];
 impl StudioPlugin for AislePlugin {
     fn descriptor(&self) -> PluginDescriptor {
@@ -147,8 +153,12 @@ impl StudioPlugin for AislePlugin {
         replay_scrubber::script_mod(vm);
         trial_evidence::script_mod(vm);
         script_mod(vm);
+        octos_chat::script_mod(vm);
     }
     fn create(&self, panel: &str, vm: &mut ScriptVm) -> Result<Box<dyn PluginPanel>, String> {
+        if panel == "aisle_octos" {
+            return Ok(Box::new(octos_chat::OctosSkillPanel::new(vm)));
+        }
         let value = match panel {
             "aisle_robot" => script_eval!(vm,{use mod.widgets.* AisleRobot{}}),
             "aisle_task" => script_eval!(vm,{use mod.widgets.* AisleTask{}}),
@@ -197,6 +207,7 @@ impl StudioPlugin for AislePlugin {
             "aisle_scene" => script_eval!(vm, { use mod.widgets.* AisleScene{} }),
             "aisle_run" => script_eval!(vm, { use mod.widgets.* AisleRun{} }),
             "aisle_evidence" => script_eval!(vm, { use mod.widgets.* AisleEvidence{} }),
+            "aisle_octos" => script_eval!(vm, { use mod.widgets.* AisleOctos{} }),
             _ => return,
         };
         root.script_apply(vm, &Apply::ScriptReapply, &mut Scope::empty(), value);
