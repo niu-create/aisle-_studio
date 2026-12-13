@@ -174,6 +174,21 @@ fn load_installed_skills() -> (String, Vec<InstalledSkillInfo>) {
 }
 
 fn try_autostart_octos_backend() {
+    if let (Some(bin), Some(home)) = (std::env::var_os("AISLE_OCTOS_BIN"), std::env::var_os("OCTOS_HOME")) {
+        let bin = PathBuf::from(bin);
+        let home = PathBuf::from(home);
+        if bin.is_absolute() && bin.is_file() && home.is_dir() {
+            let mut cmd = Command::new(bin);
+            cmd.args(["serve", "--solo", "--host", "127.0.0.1", "--port", "50080", "--data-dir"])
+                .arg(&home).current_dir(&home);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            if cmd.spawn().is_ok() { return; }
+        }
+    }
     let scripts = [
         PathBuf::from(r"D:\nano项目\start-octos-backend.cmd"),
         PathBuf::from(r"D:\nano机器人\start-octos.cmd"),
