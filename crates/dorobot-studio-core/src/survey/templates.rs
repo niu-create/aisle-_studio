@@ -22,7 +22,7 @@ pub struct PhotoFit {
 
 impl PhotoFit {
     pub fn rests_on(&self, table: &Self) -> bool {
-        if self.kind != "box" || table.kind != "table" { return false }
+        if !matches!(self.kind.as_str(), "box" | "fixture") || table.kind != "table" { return false }
         let [l, w, _, x, y, z, yaw] = self.values;
         let [tl, tw, th, tx, ty, tz, tyaw] = table.values;
         let (s,c) = tyaw.to_radians().sin_cos();
@@ -40,9 +40,14 @@ impl PhotoFit {
         let template = match self.kind.as_str() {
             "table" => AssetTemplate::Table { size_mm: [l,w,h], thickness_mm: None, leg_mm: None },
             "box" => AssetTemplate::Box { size_mm: [l,w,h], mass_g: Some(20.) },
+            "floor" | "wall" | "fixture" if self.ai_origin.is_some() =>
+                AssetTemplate::Box { size_mm: [l,w,h], mass_g: None },
             _ => anyhow::bail!("Unsupported photo model"),
         };
         let mut asset = template.build(if self.kind == "table" { "Photo table" } else { "Photo box" })?;
+        if matches!(self.kind.as_str(), "floor" | "wall" | "fixture") {
+            asset.category = self.kind.clone();
+        }
         for (dimension, source) in asset.dimensions.iter_mut().flatten().zip(&self.sources) {
             dimension.provenance = match source.as_str() {
                 "manual" => Origin::Operator,
@@ -53,7 +58,7 @@ impl PhotoFit {
             };
         }
         if let Some(color) = &self.appearance {
-            ensure!((self.kind == "box" || (self.kind == "table" && self.ai_origin.is_some())) && (matches!(color.as_str(), "red" | "green" | "blue") || (color == "neutral" && self.srgb.is_some())), "Invalid photo box colour");
+            ensure!((self.kind == "box" || self.ai_origin.is_some()) && (matches!(color.as_str(), "red" | "green" | "blue") || (color == "neutral" && self.srgb.is_some())), "Invalid photo box colour");
             asset.physics.appearance.value = color.clone();
             asset.physics.appearance.provenance = self.ai_origin.clone().unwrap_or_else(|| Origin::Suggested {
                 photo: self.capture_sha256.clone(), provider: "rgb".into(),
@@ -62,7 +67,7 @@ impl PhotoFit {
         }
         if !self.parts.is_empty() {
             let origin = self.ai_origin.as_ref().ok_or_else(|| anyhow::anyhow!("Missing photo model source"))?;
-            ensure!(self.kind == "box", "Only objects can contain model parts");
+            ensure!(matches!(self.kind.as_str(), "box" | "fixture"), "Only objects can contain model parts");
             asset.mesh = Some(super::suggestion::build_photo_mesh(&self.parts, &mut asset.dimensions, origin)?);
             asset.physics.shape = Shape::Compound;
             asset.geometry = asset.calculate_geometry()?;

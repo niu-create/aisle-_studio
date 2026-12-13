@@ -5,10 +5,17 @@ use std::sync::mpsc;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mode { Review, Update, Ai }
 
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Output {
+    Review(Vec<workcell::Entry>),
+    Photo { items: Vec<workcell::Entry>, room_size_mm: Option<[f64; 3]> },
+}
+
 pub(super) struct Job {
     snapshot: Scene,
     workcell: Option<workcell::Workcell>,
-    result: mpsc::Receiver<Result<Vec<workcell::Entry>, String>>,
+    result: mpsc::Receiver<Result<Output, String>>,
 }
 
 impl SceneEditorPane {
@@ -68,7 +75,11 @@ impl SceneEditorPane {
         };
         let changed = job.snapshot != self.editor.scene || self.review_active() || self.model.is_some();
         let workcell = self.tabletop_job.take().and_then(|job|job.workcell);
-        let result = result.and_then(|items| {
+        let result = result.and_then(|output| {
+            let (items, room) = match output {
+                Output::Review(items) => (items, None),
+                Output::Photo { items, room_size_mm } => (items, room_size_mm),
+            };
             if items.is_empty() { return Ok(()) }
             if changed { return Err("当前场景已更改，请在目标场景重新导入。".into()) }
             let store = project();
@@ -83,11 +94,22 @@ impl SceneEditorPane {
             let ai_scene = items.iter().any(|entry| entry.fit.ai_origin.is_some());
             let drafts = items.iter().map(|entry| entry.fit.asset()).collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?;
             let mut scene = self.editor.scene.clone();
-            let [rx, ry, yaw] = scene.registration.robot_xy_yaw;
+            let [rx, ry, yaw] = if let Some([depth, width, height]) = room {
+                if ![depth,width,height].iter().all(|v| v.is_finite() && *v > 0.) {
+                    return Err("照片返回了无效的房间范围。".into());
+                }
+                let size = [depth/1000., width/1000.];
+                scene.room_m = if scene.instances.is_empty() { size } else {
+                    std::array::from_fn(|axis| scene.room_m[axis].max(size[axis]))
+                };
+                scene.registration.check(scene.room_m).map_err(|e| e.to_string())?;
+                [0.; 3] // Room photographs use a room-centered frame shared by the shell and furniture.
+            } else { scene.registration.robot_xy_yaw };
             let (sin, cos) = yaw.to_radians().sin_cos();
             let mut prepared = items.iter().zip(drafts).collect::<Vec<_>>();
             prepared.sort_by_key(|(entry,_)| entry.fit.kind != "table");
             let mut tables: Vec<(&PhotoFit, String)> = Vec::new();
+            let mut shell_id = None;
             for (entry, mut draft) in prepared {
                 let item = &entry.fit;
                 let [_, _, _, x, y, z, angle] = item.values;
@@ -97,12 +119,24 @@ impl SceneEditorPane {
                 let support = tables.iter().find(|(table,_)| item.rests_on(table))
                     .map(|(_,id)| Support { instance: id.clone(), surface: "tabletop".into() });
                 let id = scene.place_on(&saved, pos, support).map_err(|e| e.to_string())?;
-                scene.instances.last_mut().unwrap().yaw_deg = yaw + angle;
+                let instance = scene.instances.last_mut().unwrap();
+                instance.yaw_deg = yaw + angle;
+                if matches!(item.kind.as_str(), "wall" | "floor") {
+                    instance.assembly = Some(shell_id.get_or_insert_with(|| id.clone()).clone());
+                    instance.collection = Some("照片房间结构".into());
+                }
                 if item.kind == "table" { tables.push((item,id)); }
             }
             self.refresh(cx)?;
             self.starter_dismissed = true;
             self.commit(cx, scene);
+            if let Some([_, _, height]) = room {
+                self.scene_camera = Some(Camera::architectural(self.editor.scene.room_m, height/1000.));
+                let walls = items.iter().filter(|e| e.fit.kind == "wall").count();
+                let objects = items.iter().filter(|e| !matches!(e.fit.kind.as_str(), "wall" | "floor")).count();
+                self.note(cx, &format!("AI 已生成 {walls} 段可见墙体、{objects} 个物体。房间范围、尺寸和位置为估计值，未拍到的墙保持开放。可撤销或保存。"));
+                return Ok(());
+            }
             self.note(cx, &if ai_scene { format!("AI 已生成 {} 个物体。单张照片的尺寸和位置为估计值，可调整、撤销或保存。", items.len()) } else { "照片模型已加入场景，可撤销。保存场景后即可用于仿真。".into() });
             Ok(())
         });

@@ -548,7 +548,7 @@ def octos_controller(prompt, schema, directory, output):
     return actual, usage
 
 
-def request_controller(provider, prompt, schema, output, *, camera_input=None, survey_input=None):
+def request_controller(provider, prompt, schema, output, *, camera_input=None, survey_input=None, reasoning_effort=None):
     output = output.resolve()
     save(output / "schema.json", schema)
     request = {"provider": provider, "instruction": prompt, "output_schema": schema}
@@ -587,6 +587,8 @@ def request_controller(provider, prompt, schema, output, *, camera_input=None, s
                     "read-only",
                     *(["--model", os.environ["AISLE_SURVEY_CODEX_MODEL"]]
                       if survey_input and os.environ.get("AISLE_SURVEY_CODEX_MODEL") else []),
+                    *(["-c", f'model_reasoning_effort="{reasoning_effort}"']
+                      if reasoning_effort in ("low", "medium", "high", "xhigh") else []),
                     *image_args,
                     "--output-schema",
                     str(output / "schema.json"),
