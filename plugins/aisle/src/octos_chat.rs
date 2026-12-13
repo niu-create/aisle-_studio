@@ -94,6 +94,26 @@ struct InstalledSkillInfo {
     tools: Vec<String>,
 }
 
+fn make_uuid_v4(seq: u64) -> String {
+    let t = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id() as u128;
+    let hi = (t ^ (pid << 48) ^ ((seq as u128).wrapping_mul(0x9e37_79b9_7f4a_7c15))) as u64;
+    let lo = (t.wrapping_mul(0xbf58_476d_1ce4_e5b9) ^ ((seq as u128) << 32) ^ pid) as u64;
+    let mut b = [0u8; 16];
+    b[..8].copy_from_slice(&hi.to_be_bytes());
+    b[8..].copy_from_slice(&lo.to_be_bytes());
+    b[6] = (b[6] & 0x0f) | 0x40; // UUID version 4
+    b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+    )
+}
+
 fn now_millis() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -563,7 +583,7 @@ fn spawn_octos_worker() -> (mpsc::Sender<WorkerCmd>, mpsc::Receiver<WorkerEvt>) 
                                 }
                             }
                             req_seq += 1;
-                            let turn_id = format!("turn-{}-{req_seq}", now_millis());
+                            let turn_id = make_uuid_v4(req_seq);
                             let payload = json!({
                                 "jsonrpc": "2.0",
                                 "id": format!("send-{req_seq}"),
