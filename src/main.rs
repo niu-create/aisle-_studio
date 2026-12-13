@@ -337,7 +337,7 @@ script_mod! {
                             draw_bg +: {light: mod.widgets.ux.LIGHT}
                             shell_status := mod.widgets.ux.StatusHint{width: Fit text:"Ready"}
                             shell_agent_dot := mod.widgets.ux.StatusHint{width: Fill text:""}
-                            mod.widgets.ux.KeyCap{mod.widgets.ux.KeyName{text:"⌘1–5"}}
+                            mod.widgets.ux.KeyCap{mod.widgets.ux.KeyName{text:"⌘1–6"}}
                             mod.widgets.ux.StatusHint{text:"Tabs"}
                             mod.widgets.ux.KeyCap{mod.widgets.ux.KeyName{text:"⌘J"}}
                             mod.widgets.ux.StatusHint{text:"Agent"}
@@ -778,6 +778,7 @@ impl App {
             (ids!(tabs.plugin_tab_aisle_task), 0.0, 3.0),
             (ids!(tabs.plugin_tab_aisle_run), 2.0, 4.0),
             (ids!(tabs.plugin_tab_aisle_evidence), 3.0, 5.0),
+            (ids!(tabs.plugin_tab_aisle_octos), 4.0, 6.0),
         ] {
             let mut tab = self.ui.widget(cx, id);
             script_apply_eval!(cx, tab, {draw_bg +: {symbol: #(symbol), stage: #(stage)}});
@@ -839,6 +840,7 @@ impl App {
             (ids!(tabs.plugin_tab_aisle_task), task_st),
             (ids!(tabs.plugin_tab_aisle_run), run_st),
             (ids!(tabs.plugin_tab_aisle_evidence), ev_st),
+            (ids!(tabs.plugin_tab_aisle_octos), 1.0),
         ] {
             let mut tab = self.ui.widget(cx, id);
             script_apply_eval!(cx, tab, {draw_bg +: {status: #(status)}});
@@ -4139,6 +4141,7 @@ impl App {
                         "tabs.plugin_tab_aisle_scene",
                         "tabs.plugin_tab_aisle_run",
                         "tabs.plugin_tab_aisle_evidence",
+                        "tabs.plugin_tab_aisle_octos",
                         "aisle_scene.create_bound_task",
                         "aisle_task.binding_status",
                         "aisle_task.binding_stale",
@@ -5411,6 +5414,7 @@ impl AppMain for App {
                     KeyCode::Key3 => Some("aisle_task"),
                     KeyCode::Key4 => Some("aisle_run"),
                     KeyCode::Key5 => Some("aisle_evidence"),
+                    KeyCode::Key6 => Some("aisle_octos"),
                     _ => None,
                 };
                 if let Some(page) = page {

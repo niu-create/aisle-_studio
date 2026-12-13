@@ -19,6 +19,8 @@ pub const INHERITED_RUNNER_ENV_KEYS: &[&str] = &[
     // Codex needs this Windows system path to resolve the signed-in workspace.
     #[cfg(windows)]
     "SystemRoot",
+    #[cfg(windows)]
+    "USERPROFILE",
     "HOME",
     "USER",
     "LOGNAME",
