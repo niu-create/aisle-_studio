@@ -2242,10 +2242,10 @@ impl SceneEditorPane {
             return Ok(());
         }
         if command == Some(id!(tabletop_photo)) {
-            return self.start_tabletop(cx, None, false);
+            return self.start_tabletop(cx, None, tabletop::Mode::Review);
         }
         if command == Some(id!(update_workcell)) {
-            return self.start_tabletop(cx, None, true);
+            return self.start_tabletop(cx, None, tabletop::Mode::Update);
         }
         if command == Some(id!(save_workcell)) {
             return self.save_scene_or_dialog(cx, true);
@@ -3106,10 +3106,10 @@ impl Widget for SceneEditorPane {
 }
 
 impl SceneEditorPaneRef {
-    pub fn model_photo(&self, cx: &mut Cx, path: &std::path::Path) {
+    pub fn model_photo(&self, cx: &mut Cx, path: &std::path::Path, use_ai: bool) {
         if let Some(mut w) = self.borrow_mut() {
             if !w.loaded { w.initialize_layout(cx); }
-            if let Err(e) = w.start_tabletop(cx, Some(path), false) { w.reject(cx, &e); }
+            if let Err(e) = w.start_tabletop(cx, Some(path), if use_ai { tabletop::Mode::Ai } else { tabletop::Mode::Review }) { w.reject(cx, &e); }
         }
     }
     pub fn expanded(&self) -> bool {

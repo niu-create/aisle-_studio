@@ -100,7 +100,10 @@ script_mod! {
                 asset_feedback := Caption{}
             }
         }
-        import_result := Label{width:Fill max_lines:5 text:"JPEG and PNG · Drop files in the photo area"}
+        Line{
+            import_result := Label{width:Fill max_lines:5 text:"JPEG and PNG · Drop files in the photo area"}
+            ai_photo_scene := mod.widgets.ux.PrimaryButton{visible:false text:"Build with AI"}
+        }
     }
 }
 
@@ -130,7 +133,7 @@ pub struct SurveyPane {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ModelSelectedPhoto(pub PathBuf);
+pub(crate) struct ModelSelectedPhoto(pub PathBuf, pub bool);
 
 enum Import {
     Finished(Vec<Photo>, Vec<String>),
@@ -180,6 +183,7 @@ impl SurveyPane {
             VideoPlayerWidgetRefExt::as_video_player(&self.view.widget(cx, ids!(photo_canvas)));
         let has_photo = self.photos.get(self.index).is_some();
         self.view.button(cx, ids!(build_photo_scene)).set_enabled(cx, has_photo);
+        self.view.widget(cx, ids!(ai_photo_scene)).set_visible(cx, has_photo);
         let showing_geom = self.view.widget(cx, ids!(geometry_panel)).visible();
         self.view
             .widget(cx, ids!(empty_photos))
@@ -336,9 +340,10 @@ impl Widget for SurveyPane {
                     .set_text(cx, &message);
             }
         }
-        if self.view.button(cx, ids!(build_photo_scene)).clicked(&actions) {
+        let use_ai = self.view.button(cx, ids!(ai_photo_scene)).clicked(&actions);
+        if use_ai || self.view.button(cx, ids!(build_photo_scene)).clicked(&actions) {
             if let Some(photo) = self.photos.get(self.index) {
-                cx.action(ModelSelectedPhoto(project().original_path(photo)));
+                cx.action(ModelSelectedPhoto(project().original_path(photo), use_ai));
             }
         }
         self.handle_editor(cx, event, &actions);

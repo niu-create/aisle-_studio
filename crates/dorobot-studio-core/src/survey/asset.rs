@@ -188,7 +188,7 @@ impl Asset {
     pub fn photo_srgb(&self) -> Option<[u8; 3]> {
         let fit = self.photo_fit.as_ref()?;
         let appearance = self.physics.appearance.value.as_str();
-        if fit.kind != "box" || fit.appearance.as_deref() != Some(appearance) {
+        if (fit.kind != "box" && fit.ai_origin.is_none()) || fit.appearance.as_deref() != Some(appearance) {
             return None;
         }
         fit.srgb.or(match appearance {

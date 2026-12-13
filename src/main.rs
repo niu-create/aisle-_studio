@@ -4498,6 +4498,7 @@ impl App {
                         "aisle_scene.composer.feedback",
                         "aisle_scene.project_survey.pick",
                         "aisle_scene.project_survey.build_photo_scene",
+                        "aisle_scene.project_survey.ai_photo_scene",
                         "aisle_scene.project_survey.edit_assets",
                         "aisle_scene.project_survey.room_name",
                         "aisle_scene.project_survey.assign_room",

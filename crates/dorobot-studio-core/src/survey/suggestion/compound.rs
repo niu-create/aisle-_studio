@@ -77,7 +77,7 @@ fn ring(hole_ratio: f64) -> Mesh {
     mesh
 }
 
-pub(super) fn build(
+pub(crate) fn build(
     parts: &[Part],
     dimensions: &mut [Option<Dimension>; 3],
     origin: &Origin,

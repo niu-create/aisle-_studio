@@ -2,6 +2,9 @@ use super::*;
 use dorobot_studio_core::survey::templates::PhotoFit;
 use std::sync::mpsc;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Mode { Review, Update, Ai }
+
 pub(super) struct Job {
     snapshot: Scene,
     workcell: Option<workcell::Workcell>,
@@ -9,7 +12,7 @@ pub(super) struct Job {
 }
 
 impl SceneEditorPane {
-    pub(super) fn start_tabletop(&mut self, cx: &mut Cx, photo: Option<&std::path::Path>, update: bool) -> Result<(), String> {
+    pub(super) fn start_tabletop(&mut self, cx: &mut Cx, photo: Option<&std::path::Path>, mode: Mode) -> Result<(), String> {
         if self.tabletop_job.is_some() {
             return Err("请先完成已打开的桌面建模窗口。".into());
         }
@@ -18,8 +21,14 @@ impl SceneEditorPane {
         }
         let root = runtime::root();
         let mut cmd = dorobot_studio_core::api::aisle::python_command(&root).map_err(|e| e.to_string())?;
-        cmd.env("PYTHONIOENCODING", "utf-8").arg(root.join("tools/aisle_workbench/tabletop_review.py"));
-        let workcell = if update {
+        cmd.env("PYTHONIOENCODING", "utf-8");
+        if mode == Mode::Ai {
+            cmd.arg(root.join("tools/aisle_workbench/ai_photo_scene.py"))
+                .arg(runtime::user_data().join("agent_profile.json"));
+        } else {
+            cmd.arg(root.join("tools/aisle_workbench/tabletop_review.py"));
+        }
+        let workcell = if mode == Mode::Update {
             let model = workcell::Workcell::read(&self.editor.scene, &self.pinned)?;
             cmd.env("AISLE_WORKCELL_CONTEXT",serde_json::to_string(&model).map_err(|e|e.to_string())?);
             Some(model)
@@ -46,7 +55,7 @@ impl SceneEditorPane {
             SignalToUI::set_ui_signal();
         });
         self.tabletop_job = Some(Job { snapshot: self.editor.scene.clone(), workcell, result: rx });
-        self.note(cx, "请在桌面建模窗口核对照片和尺寸。");
+        self.note(cx, if mode == Mode::Ai { "内置 AI 正在识别照片并生成三维场景…" } else { "请在桌面建模窗口核对照片和尺寸。" });
         Ok(())
     }
 
@@ -71,18 +80,19 @@ impl SceneEditorPane {
                 self.note(cx, "桌面物品已更新，可撤销。请保存场景。");
                 return Ok(());
             }
-            let items: Vec<_> = items.into_iter().map(|entry|entry.fit).collect();
-            let drafts = items.iter().map(PhotoFit::asset).collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?;
+            let ai_scene = items.iter().any(|entry| entry.fit.ai_origin.is_some());
+            let drafts = items.iter().map(|entry| entry.fit.asset()).collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?;
             let mut scene = self.editor.scene.clone();
             let [rx, ry, yaw] = scene.registration.robot_xy_yaw;
             let (sin, cos) = yaw.to_radians().sin_cos();
             let mut prepared = items.iter().zip(drafts).collect::<Vec<_>>();
-            prepared.sort_by_key(|(item,_)| item.kind != "table");
+            prepared.sort_by_key(|(entry,_)| entry.fit.kind != "table");
             let mut tables: Vec<(&PhotoFit, String)> = Vec::new();
-            for (item, mut draft) in prepared {
+            for (entry, mut draft) in prepared {
+                let item = &entry.fit;
                 let [_, _, _, x, y, z, angle] = item.values;
                 let pos = [rx + (cos*x-sin*y)/1000., ry + (sin*x+cos*y)/1000., z/1000.];
-                draft.name = store.unique_asset_name(if item.kind == "table" { "照片工作台" } else { "照片方块" });
+                draft.name = store.unique_asset_name(entry.name.as_deref().unwrap_or(if item.kind == "table" { "照片工作台" } else { "照片方块" }));
                 let saved = store.save_asset(&draft).map_err(|e| e.to_string())?;
                 let support = tables.iter().find(|(table,_)| item.rests_on(table))
                     .map(|(_,id)| Support { instance: id.clone(), surface: "tabletop".into() });
@@ -93,7 +103,7 @@ impl SceneEditorPane {
             self.refresh(cx)?;
             self.starter_dismissed = true;
             self.commit(cx, scene);
-            self.note(cx, "照片模型已加入场景，可撤销。保存场景后即可用于仿真。");
+            self.note(cx, &if ai_scene { format!("AI 已生成 {} 个物体。单张照片的尺寸和位置为估计值，可调整、撤销或保存。", items.len()) } else { "照片模型已加入场景，可撤销。保存场景后即可用于仿真。".into() });
             Ok(())
         });
         if let Err(error) = result { self.reject(cx, &error); }

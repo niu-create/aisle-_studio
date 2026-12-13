@@ -557,6 +557,7 @@
   "Import 3D model…": "导入 3D 模型…",
   "Import camera survey": "导入相机标定",
   "Import mesh…": "导入网格…",
+  "Build with AI": "AI 建图",
   "Build scene from this photo": "用这张照片建场景",
   "Teal outline: robot origin · arrow: +X forward · green: +Y left": "青框中心是机器人原点，箭头为正前方 +X，绿线为左侧 +Y。",
   "Update tabletop object…": "更新桌面物品…",

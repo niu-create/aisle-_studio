@@ -6,6 +6,7 @@ use super::{
 mod compound;
 use anyhow::{ensure, Context, Result};
 pub use compound::{Kind as PartKind, Part};
+pub(super) use compound::build as build_photo_mesh;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

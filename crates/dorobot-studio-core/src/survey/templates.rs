@@ -11,6 +11,10 @@ pub struct PhotoFit {
     pub sources: [String; 7],
     pub capture_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_origin: Option<Origin>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<super::suggestion::Part>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub srgb: Option<[u8; 3]>,
@@ -31,7 +35,7 @@ impl PhotoFit {
     pub fn asset(&self) -> Result<Asset> {
         let [l, w, h, _, _, _, _] = self.values;
         ensure!(self.values.iter().all(|v| v.is_finite()), "Invalid capture values");
-        ensure!(self.sources.iter().enumerate().all(|(i,s)| matches!(s.as_str(), "manual" | "depth" | "default") || (i == 5 && s == "support")), "Invalid measurement source");
+        ensure!(self.sources.iter().enumerate().all(|(i,s)| matches!(s.as_str(), "manual" | "depth" | "default") || (i == 5 && s == "support") || (s == "ai" && matches!(self.ai_origin, Some(Origin::Suggested { .. })))), "Invalid measurement source");
         ensure!(self.capture_sha256.len() == 64 && self.capture_sha256.bytes().all(|c| c.is_ascii_hexdigit()), "Invalid capture digest");
         let template = match self.kind.as_str() {
             "table" => AssetTemplate::Table { size_mm: [l,w,h], thickness_mm: None, leg_mm: None },
@@ -42,18 +46,26 @@ impl PhotoFit {
         for (dimension, source) in asset.dimensions.iter_mut().flatten().zip(&self.sources) {
             dimension.provenance = match source.as_str() {
                 "manual" => Origin::Operator,
+                "ai" => self.ai_origin.clone().expect("validated AI source"),
                 "depth" => Origin::Suggested { photo: self.capture_sha256.clone(), provider: "rgbd".into(),
                     model: "tabletop-fit-v1".into(), request_sha256: self.capture_sha256.clone() },
                 _ => Origin::Default,
             };
         }
         if let Some(color) = &self.appearance {
-            ensure!(self.kind == "box" && (matches!(color.as_str(), "red" | "green" | "blue") || (color == "neutral" && self.srgb.is_some())), "Invalid photo box colour");
+            ensure!((self.kind == "box" || (self.kind == "table" && self.ai_origin.is_some())) && (matches!(color.as_str(), "red" | "green" | "blue") || (color == "neutral" && self.srgb.is_some())), "Invalid photo box colour");
             asset.physics.appearance.value = color.clone();
-            asset.physics.appearance.provenance = Origin::Suggested {
+            asset.physics.appearance.provenance = self.ai_origin.clone().unwrap_or_else(|| Origin::Suggested {
                 photo: self.capture_sha256.clone(), provider: "rgb".into(),
                 model: "tabletop-colour-v1".into(), request_sha256: self.capture_sha256.clone(),
-            };
+            });
+        }
+        if !self.parts.is_empty() {
+            let origin = self.ai_origin.as_ref().ok_or_else(|| anyhow::anyhow!("Missing photo model source"))?;
+            ensure!(self.kind == "box", "Only objects can contain model parts");
+            asset.mesh = Some(super::suggestion::build_photo_mesh(&self.parts, &mut asset.dimensions, origin)?);
+            asset.physics.shape = Shape::Compound;
+            asset.geometry = asset.calculate_geometry()?;
         }
         asset.photo_fit = Some(self.clone());
         Ok(asset)

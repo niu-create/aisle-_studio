@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 pub(super) struct Entry {
     #[serde(flatten)]
     pub fit: PhotoFit,
+    pub name: Option<String>,
     pub target: Option<String>,
     pub support: Option<Support>,
 }
@@ -49,7 +50,7 @@ impl Workcell {
 
     pub fn update(&self, entry: Entry, scene: &Scene, assets: &HashMap<Revision, Asset>,
                   store: &Survey) -> Result<Scene,String> {
-        let Entry { mut fit, target, support } = entry;
+        let Entry { mut fit, target, support, .. } = entry;
         let table = self.tables.iter().find(|t| Some(&t.link)==support.as_ref())
             .ok_or("请选择当前工位的固定支撑面。")?;
         if fit.kind != "box" { return Err("桌面更新只接受方块。".into()); }

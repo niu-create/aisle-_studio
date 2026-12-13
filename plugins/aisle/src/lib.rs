@@ -1476,7 +1476,7 @@ impl PluginPanel for Panel {
             if let Some(photo) = actions.iter().find_map(|a| a.downcast_ref::<survey::ModelSelectedPhoto>()) {
                 self.survey_open = false;
                 self.composer_open = true;
-                self.root.scene_editor_pane(cx, ids!(composer)).model_photo(cx, &photo.0);
+                self.root.scene_editor_pane(cx, ids!(composer)).model_photo(cx, &photo.0, photo.1);
                 return true;
             }
             if self.root.button(cx, ids!(composer_mode)).clicked(actions) {
