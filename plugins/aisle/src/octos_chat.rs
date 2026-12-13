@@ -915,17 +915,43 @@ script_mod! {
                     drag_scrolling: true
 
                     UserMsg := View{
-                        width: Fill height: Fit flow: Down
+                        width: Fill height: Fit flow: Right align: Align{x: 1.0 y: 0.5}
                         padding: Inset{left: 72 right: 8 top: 4 bottom: 4}
                         bubble := View{
-                            width: Fill height: Fit
-                            padding: Inset{left: 12 right: 12 top: 9 bottom: 9}
+                            width: Fit height: Fit
+                            padding: Inset{left: 14 right: 14 top: 8 bottom: 8}
                             show_bg: true
                             draw_bg +: {
                                 light: instance(0.0)
                                 pixel: fn() {
                                     let sdf = Sdf2d.viewport(self.pos * self.rect_size)
-                                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 8.0)
+                                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 10.0)
+                                    sdf.fill(mix(#x0A84FF, #x007AFF, self.light))
+                                    return sdf.result
+                                }
+                            }
+                            body := Label{
+                                width: Fit max_lines: 12 text: ""
+                                draw_text +: {
+                                    color: #xFFFFFF
+                                    text_style: mod.widgets.ux.FONT_REGULAR{font_size: 12.5}
+                                }
+                            }
+                        }
+                    }
+
+                    UserMsgWide := View{
+                        width: Fill height: Fit flow: Right align: Align{x: 1.0 y: 0.5}
+                        padding: Inset{left: 72 right: 8 top: 4 bottom: 4}
+                        bubble := View{
+                            width: Fill height: Fit
+                            padding: Inset{left: 14 right: 14 top: 8 bottom: 8}
+                            show_bg: true
+                            draw_bg +: {
+                                light: instance(0.0)
+                                pixel: fn() {
+                                    let sdf = Sdf2d.viewport(self.pos * self.rect_size)
+                                    sdf.box(0.5, 0.5, self.rect_size.x - 1.0, self.rect_size.y - 1.0, 10.0)
                                     sdf.fill(mix(#x0A84FF, #x007AFF, self.light))
                                     return sdf.result
                                 }
@@ -1015,6 +1041,20 @@ script_mod! {
                                     get_color: fn() { return mix(#xEEF0F4, #x1C1E23, self.light) }
                                 }
                             }
+                        }
+                    }
+                }
+
+                thinking_strip := View{
+                    visible: false width: Fill height: Fit
+                    padding: Inset{left: 8 right: 8 top: 2 bottom: 2}
+                    thinking_label := Label{
+                        width: Fill max_lines: 1 text_overflow: Ellipsis
+                        text: "正在思考..."
+                        draw_text +: {
+                            light: instance(0.0)
+                            text_style: mod.widgets.ux.FONT_REGULAR{font_size: 11.5}
+                            get_color: fn() { return mix(#x8E96A4, #x6E7685, self.light) }
                         }
                     }
                 }
@@ -1125,6 +1165,7 @@ impl Widget for OctosSkillPane {
                     (ids!(q_valve), frame::Themed::Both),
                     (ids!(chat_column), frame::Themed::Bg),
                     (ids!(session_label), frame::Themed::Text),
+                    (ids!(thinking_label), frame::Themed::Text),
                     (ids!(chat_input), frame::Themed::Bg),
                     (ids!(btn_send), frame::Themed::Both),
                 ],
@@ -1142,7 +1183,12 @@ impl Widget for OctosSkillPane {
                     }
                     match &self.rows[k] {
                         OctosChatRow::User { text } => {
-                            let row = list.item(cx, k, id!(UserMsg));
+                            let is_wide = text.chars().count() > 26 || text.contains('\n');
+                            let row = if is_wide {
+                                list.item(cx, k, id!(UserMsgWide))
+                            } else {
+                                list.item(cx, k, id!(UserMsg))
+                            };
                             let mut bubble = row.widget(cx, ids!(bubble));
                             script_apply_eval!(cx, bubble, {draw_bg +: {light: #(light)}});
                             row.label(cx, ids!(body)).set_text(cx, text);
@@ -1410,6 +1456,20 @@ impl PluginPanel for OctosSkillPanel {
         self.root
             .label(cx, ids!(turn_status))
             .set_text(cx, &self.progress_note);
+
+        self.root
+            .widget(cx, ids!(thinking_strip))
+            .set_visible(cx, self.busy);
+        if self.busy {
+            let think_txt = if self.progress_note == "就绪" || self.progress_note.is_empty() {
+                "正在思考...".to_owned()
+            } else {
+                format!("正在思考...  ({})", self.progress_note)
+            };
+            self.root
+                .label(cx, ids!(thinking_label))
+                .set_text(cx, &think_txt);
+        }
 
         self.root
             .label(cx, ids!(skills_body))
