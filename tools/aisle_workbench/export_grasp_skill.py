@@ -16,8 +16,16 @@ TRANSFER = {"nano-right-fixed-transfer", "nano-left-scene-transfer", "nano-right
 LIMITS = dict(position_m=0.01, height_m=0.002, size_m=0.001, yaw_rad=math.radians(5))
 
 
+def content(path):
+    limit = 32 * 1024 * 1024
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    require(len(raw) <= limit, "JSON exceeds 32 MiB limit")
+    return raw
+
+
 def read(path):
-    return json.loads(path.read_bytes())
+    return json.loads(content(path))
 
 
 def write(path, value):
@@ -34,7 +42,7 @@ def angles(q):
     return [number(x) for x in q]
 
 
-def target_info(trial, result):
+def target_info(trial, result, mission=None):
     kind = result["kind"]
     require(kind in ROOM | TRANSFER and result["robot"] == "Nano" and result["frame"] == "base_link",
             "Select a Nano grasp trial")
@@ -51,13 +59,15 @@ def target_info(trial, result):
         yaw = 0.0
     else:
         require(binding["frame"] == "base_link", "Invalid binding frame")
-        raw = (trial / "scene-task.json").read_bytes()
+        raw = content(trial / "scene-task.json")
         digest = hashlib.sha256(raw).hexdigest()
         source_hash = result["source_sha256"] if kind in ROOM else binding["input_sha256"]
         require(digest == source_hash, "Scene hash mismatch")
-        scene = json.loads(raw)["scene"]
+        document = json.loads(raw)
+        scene = document["scene"]
         obj = next((i for i in scene["instances"] if i["id"] == binding["pickup_instance"]), None)
-        require(obj is not None, "Missing pickup object")
+        require(obj is not None and isinstance(obj.get("name"), str) and obj["name"].strip(),
+                "Missing pickup object")
         yaw = math.radians(number(obj.get("yaw_deg", 0)))
     if hold:
         size = vector(binding["box_size_m"])
@@ -74,9 +84,15 @@ def target_info(trial, result):
         target["goal_m"] = vector(binding["goal_center_m"])
     info = dict(run=trial.name, target=target, base_pick_m=pick)
     if scene:
+        asset = next((a for a in document.get("assets", []) if a["id"] == obj["asset"]["id"]), {})
+        spec["object"] = dict(name=obj["name"], category=asset.get("category"),
+                              appearance=asset.get("physics", {}).get("appearance", {}).get("value"),
+                              color=obj.get("color", asset.get("color")))
         info.update(scene_id=scene["id"], scene_revision=scene["revision"], scene_sha256=digest)
     if kind in ROOM:
-        mission = read(trial / "mission.json")
+        mission = mission or read(trial / "mission.json")
+        require(len(mission["room_m"]) == 2 and all(number(x)>0 for x in mission["room_m"])
+                and mission["room_m"] == scene["room_m"], "Room dimensions mismatch")
         require(mission["input_sha256"] == digest, "Navigation scene mismatch")
         dock = vector(mission["dock_studio_xy_yaw_deg"])
         start = vector(mission["start_studio_xy_yaw_deg"])
@@ -103,7 +119,9 @@ def verified_record(trial, result, info, spec):
             and required.issubset(checks) and all(v is True for v in checks.values()),
             "Grasp checks incomplete or failed")
     source = trial / "grasp" if spec["kind"] in ROOM else trial
-    samples = read(source / "observations.json")
+    trajectory = content(source / "observations.json")
+    samples = json.loads(trajectory)
+    info["trajectory_sha256"] = hashlib.sha256(trajectory).hexdigest()
     require(samples and len(samples) == result["frames"], "Incomplete grasp trajectory")
     require(math.dist(vector(samples[0]["cube_m"]), info["base_pick_m"]) < 0.001 and
             math.dist(vector(samples[-1]["cube_m"]), vector(result["final_cube_m"])) < 0.001,
@@ -140,30 +158,164 @@ def verified_record(trial, result, info, spec):
     return info
 
 
-def collect(trial, batch):
-    result = read(trial / "result.json")
-    spec, info = target_info(trial, result)
-    records = [verified_record(trial, result, info, spec)]
-    skipped = []
-    if batch:
-        for other in sorted(trial.parent.glob("*-run")):
-            if other == trial or not other.is_dir():
-                continue
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def legacy_mission(trial, result):
+    """Old mobile episodes put result.json in grasp/ and use the left wall as origin."""
+    mission = read(trial / "mission.json")
+    room = read(trial.parent.parent / "room.json")
+    require(room["frame"] == "room_map" and room["origin"].startswith("midpoint of left short wall")
+            and "rad" in room["axes"], "Unknown legacy map origin or units")
+    require(result["kind"] == "nano-right-scene-transfer" and result["task_mode"] == "lift_hold"
+            and mission["passed"] is True and not mission["obstacles_map_m"]
+            and mission["unexpected_grasp_contacts"] == 0, "Unsupported or failed mobile mission")
+    width, depth = map(number, room["room_length_width_m"])
+    shift = width / 2
+    def pose(raw):
+        x, y, angle = vector(raw)
+        return [x - shift, y, math.degrees(angle)]
+    x, y, z = vector(mission["target_center_map_m"])
+    binding = result["binding"]
+    require(abs(binding["box_center_m"][2] - binding["floor_z_m"] - z) < 0.001 and
+            math.dist(vector(mission["target_in_final_base_m"]), vector(binding["box_center_m"])) < 0.001,
+            "Legacy target mismatch")
+    require(abs(math.remainder(mission["dock_map"][2] + binding["box_yaw_rad"]
+                               - mission["target_yaw_map_rad"], 2*math.pi)) < 0.001, "Legacy yaw mismatch")
+    return dict(input_sha256=binding["input_sha256"], room_m=[width, depth],
+                start_studio_xy_yaw_deg=pose(mission["start_map"]),
+                dock_studio_xy_yaw_deg=pose(mission["dock_map"]),
+                target_studio_xy_m=[x - shift, y], route_length_m=mission["route_length_m"])
+
+
+def inspect_trial(trial, label, legacy=False):
+    result = read((trial/"grasp" if legacy else trial) / "result.json")
+    require(result.get("kind") in ROOM | TRANSFER, "Not a supported grasp result")
+    mission = None
+    if legacy:
+        mission = legacy_mission(trial, result)
+        result = dict(result, kind="nano-room-mobile-pick", source_sha256=mission["input_sha256"])
+    spec, info = target_info(trial, result, mission)
+    info["run"] = label
+    require(isinstance(info.get("scene_id", ""), str) and isinstance(info.get("scene_revision", 0), int),
+            "Invalid scene identity")
+    row = dict(run=label, spec=spec, info=info, group=fingerprint(spec),
+               scene=(info.get("scene_id"), info.get("scene_revision")))
+    if result["task_success"] is False:
+        row["failure"] = "task_success=false"
+    else:
+        verified_record(trial, result, info, spec)
+        row["key"] = fingerprint([info["target"], info.get("navigation"), info["trajectory_sha256"]])
+    return row
+
+
+def dataset_runs(root, archive):
+    if archive is None:
+        paths = (p.relative_to(root).as_posix() for p in root.rglob("result.json") if p.is_file())
+    else:
+        paths = (n for n in archive.namelist() if n == "result.json" or n.endswith("/result.json"))
+    names = set()
+    for name in paths:
+        require(name not in names and "\\" not in name and not name.startswith("/")
+                and all(s not in ("", ".", "..") for s in name.split("/")), "Ambiguous dataset entry")
+        names.add(name)
+    for name in sorted(names):
+        prefix = name[:-len("result.json")]
+        legacy = prefix == "grasp/" or prefix.endswith("/grasp/")
+        if legacy:
+            prefix = prefix[:-len("grasp/")]
+            if prefix+"result.json" in names:
+                continue  # The parent contains the complete mission.
+        yield (root/prefix.rstrip("/") if prefix else root), prefix.rstrip("/") or root.name, legacy
+
+
+def scan(trial, mode, source=None, progress=None):
+    """Return an in-memory snapshot. Export never reopens or rescans the selected dataset."""
+    rows, rejected = [], []
+    archive = None
+    try:
+        if mode == "import":
+            require(source is not None, "Choose a dataset")
+            if source.is_file():
+                archive = zipfile.ZipFile(source)
+                members = archive.infolist()
+                require(len(members) == len({i.filename for i in members}), "Duplicate ZIP entries")
+                root = zipfile.Path(archive)
+            else:
+                require(source.is_dir(), "Dataset not found")
+                root = source.resolve()
+            candidates = list(dataset_runs(root, archive))
+        else:
+            candidates = [(trial, trial.name, False)]
+            if mode != "current":
+                candidates.extend((p, p.name, False) for p in sorted(trial.parent.glob("*-run"), reverse=True)
+                                  if p != trial and p.is_dir())
+        for i, (path, label, legacy) in enumerate(candidates):
+            if progress and (i % 10 == 0 or i == len(candidates)-1):
+                progress(i+1, len(candidates))
             try:
-                candidate = read(other / "result.json")
-                if candidate.get("kind") != spec["kind"] or not candidate.get("task_success"):
-                    continue
-                other_spec, other_info = target_info(other, candidate)
-                if other_spec == spec:
-                    records.append(verified_record(other, candidate, other_info, spec))
-            except (ValueError, TypeError, OSError, KeyError, IndexError, AttributeError, OverflowError) as error:
-                skipped.append(dict(run=other.name, reason=str(error)))
+                if legacy:
+                    require(len(label.split("/")) >= 2 and label.split("/")[-2] == "episodes",
+                            "Missing legacy room or parent result")
+                row = inspect_trial(path, label, legacy)
+                if mode not in ("import", "manual"):
+                    if i == 0:
+                        anchor = row
+                    elif row["group"] != anchor["group"]:
+                        raise ValueError("Different task, arm, target or frame")
+                    elif mode == "scene" and (row["scene"] != anchor["scene"] or row["scene"][0] is None):
+                        raise ValueError("Different scene or revision")
+                rows.append(row)
+            except (ValueError, TypeError, OSError, KeyError, IndexError, AttributeError,
+                    OverflowError, RuntimeError, RecursionError, zipfile.BadZipFile) as exc:
+                if i == 0 and mode not in ("import", "manual"):
+                    raise ValueError(f"{label} · {exc}") from exc
+                rejected.append(dict(run=label, reason=str(exc)))
+    finally:
+        if archive:
+            archive.close()
+    return rows, rejected
+
+
+def select_rows(rows, group, selected=None, success_only=True, dedup=True):
+    records, failures, duplicates = [], [], []
+    seen = set()
+    for row in rows:
+        if row["group"] != group or (selected is not None and row["run"] not in selected):
+            continue
+        if "failure" in row:
+            if not success_only:
+                failures.append(dict(run=row["run"], reason=row["failure"]))
+        elif dedup and row["key"] in seen:
+            duplicates.append(row["run"])
+        else:
+            records.append(row["info"])
+            seen.add(row["key"])
+    return records, failures, duplicates
+
+
+def collect(trial, batch):
+    rows, skipped = scan(trial, "auto" if batch else "current")
+    records, _, duplicates = select_rows(rows, rows[0]["group"])
+    skipped.extend(dict(run=r, reason="Duplicate") for r in duplicates)
+    return make_library(rows[0]["spec"], records), skipped
+
+
+def make_library(spec, records, title=None):
+    require(records, "No verified examples")
+    spec = dict(spec)
+    info = records[0]
     example = {"arm": spec["arm"], "size_m": spec["size_m"], "frame": spec["frame"], **info["target"]}
     joints = ["j1_yaw", "j2_pitch", "j3_pitch", "j4_pitch", "j5_roll", "j6_gripper"]
     spec["joint_order"] = [spec["arm"]+"_"+j for j in joints]
     digest = hashlib.sha256(json.dumps([spec, records], sort_keys=True, allow_nan=False).encode()).hexdigest()
     name = "nano-{}-{}".format(spec["arm"], digest[:12])
-    return dict(id=name, spec=spec, example=example, search_limits=LIMITS, references=records), skipped
+    library = dict(id=name, spec=spec, example=example, search_limits=LIMITS, references=records)
+    if title:
+        library["title"] = title
+    return library
 
 
 def package(folder, library):
@@ -182,6 +334,10 @@ def package(folder, library):
     tool = dict(name=tool_name, description=f"Look up a {spec['arm']} {spec['task']} simulation in {spec['frame']}. Read only.",
                 input_schema=dict(type="object", properties=fields, required=list(fields), additionalProperties=False))
     description = f"Nano {spec['arm']} {spec['task']} · {len(library['references'])} simulation examples in {spec['frame']}."
+    if "title" in library:
+        description = library["title"] + " · " + description
+    if "selection" in library:
+        write(folder/"selection.json", library["selection"])
     runtime = folder / "runtime"
     runtime.mkdir()
     (runtime/"skill.py").write_bytes(Path(__file__).with_name("grasp_reference.py").read_bytes())
@@ -202,10 +358,10 @@ def package(folder, library):
     write(folder/"example-response.json", response)
     (folder/"SKILL.md").write_text(f"""---
 name: {library['id']}
-description: {description}
+description: {json.dumps(description, ensure_ascii=False)}
 ---
 
-# Nano 抓取参考
+# {library.get('title', 'Nano 抓取参考')}
 
 解压后在技能目录中运行 `python runtime/skill.py example-request.json`。需要 Python 3.9+。
 在技能目录内执行 `octos skills --profile nano install .`，请根据接收端配置选择实际的 profile。\nOctos 本地技能工具为 `{tool_name}`，用标准输入传入请求 JSON，返回 success 和 output。
@@ -222,18 +378,51 @@ simulation_reference 返回相近的示范和偏差。no_reference 表示缺少�
 
 def export(trial, batch, out):
     library, skipped = collect(trial, batch)
-    out.mkdir(parents=True, exist_ok=False)
+    return archive_library(library, out, skipped)
+
+
+def export_selection(out, title, mode, rows, rejected, group, selected, success_only, dedup):
+    title = title.strip()
+    require(0 < len(title) <= 64 and not any(c in '<>:"/\\|?*' or not c.isprintable() for c in title)
+            and not title.endswith(".") and title.split(".")[0].upper() not in
+            {"CON", "PRN", "AUX", "NUL", *(f"{stem}{i}" for stem in ("COM", "LPT") for i in range(10))},
+            "请使用 1–64 个合法文件名字符 / Invalid file name")
+    records, failures, duplicates = select_rows(rows, group, selected, success_only, dedup)
+    require(records, "No verified examples")
+    spec = next(row["spec"] for row in rows if row["group"] == group)
+    library = make_library(spec, records, title)
+    skipped = list(rejected)
+    for row in rows:
+        if row["group"] != group:
+            reason = "Other group"
+        elif selected is not None and row["run"] not in selected:
+            reason = "Not selected"
+        elif "failure" in row:
+            reason = "Failed trial"
+        else:
+            continue
+        skipped.append(dict(run=row["run"], reason=reason))
+    skipped.extend(dict(run=r, reason="Duplicate") for r in duplicates)
+    library["selection"] = dict(mode=mode, success_only=success_only, dedup=dedup,
+                                scanned=len(rows)+len(rejected), examples=len(records),
+                                excluded=len(skipped), duplicates=duplicates, diagnostics=failures)
+    return archive_library(library, out, skipped)
+
+
+def archive_library(library, out, skipped):
+    out.mkdir(parents=True, exist_ok=True)
     name = library["id"]
     with tempfile.TemporaryDirectory(dir=out) as temp:
         folder = Path(temp)/name
         package(folder, library)
-        archive = Path(temp)/(name+".zip")
+        archive = Path(temp)/(library.get("title", name)+".zip")
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
             for file in sorted(folder.rglob("*")):
                 if file.is_file():
                     bundle.write(file, file.relative_to(temp))
         with zipfile.ZipFile(archive) as bundle:
             require(bundle.testzip() is None, "ZIP verification failed")
+        require(not (out/archive.name).exists(), "Archive already exists")
         archive.replace(out/archive.name)
     return dict(archive=str((out/archive.name).resolve()), count=len(library["references"]),
                 skipped=len(skipped), invalid=skipped)
@@ -245,10 +434,20 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--job", type=Path, required=True)
     parser.add_argument("--batch", action="store_true")
+    parser.add_argument("--dialog", action="store_true")
+    parser.add_argument("--zh", action="store_true")
     args = parser.parse_args()
     args.job.mkdir(parents=True, exist_ok=True)
     try:
-        write(args.job/"skill.json", export(args.trial, args.batch, args.out))
+        if read(args.trial/"result.json").get("task_mode") == "pair_transfer":
+            from export_pair import export_pair
+            receipt = export_pair(args.trial, args.out)
+        elif args.dialog:
+            from skill_dialog import choose_skill
+            receipt = choose_skill(args.trial, args.out, args.zh)
+        else:
+            receipt = export(args.trial, args.batch, args.out)
+        write(args.job/"skill.json", receipt)
     except Exception as exc:
         write(args.job/"error.json", {"message": f"Skill 导出失败 · {exc}"})
         raise

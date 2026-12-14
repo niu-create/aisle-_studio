@@ -121,30 +121,22 @@ impl Panel {
             let generate = self.root.button(cx, ids!(generate_skill));
             generate.set_enabled(cx, !w.busy());
             generate.set_text(cx, if zh { "生成 Skill" } else { "Generate Skill" });
-            let batch = self.root.button(cx, ids!(skill_batch));
-            batch.set_enabled(cx, !w.busy());
-            batch.set_text(cx, match (zh, w.skill_batch) {
-                (true, true) => "☑ 合并同类成功记录",
-                (true, false) => "☐ 合并同类成功记录",
-                (false, true) => "☑ Include matching runs",
-                (false, false) => "☐ Include matching runs",
-            });
             self.root.widget(cx, ids!(open_skill)).set_visible(cx, w.skill_package.is_some());
             self.root.button(cx, ids!(open_skill)).set_text(cx, if zh { "打开 Skill 目录" } else { "Open Skill folder" });
             let note = if w.generating_skill() {
-                if zh { "正在校验抓取记录并打包…".into() } else { "Checking grasp records…".into() }
+                if zh { "正在选择或校验 Skill 数据…".into() } else { "Selecting or checking examples…".into() }
             } else if let Some(error) = &w.error {
                 error.clone()
             } else if let Some((_, count, skipped)) = &w.skill_package {
-                if zh { format!("已生成 ZIP · {count} 条示范 · 跳过 {skipped} 条异常记录") }
-                else { format!("ZIP ready · {count} examples · {skipped} invalid skipped") }
-            } else if w.skill_batch {
-                if zh { "合并本机历史中同一侧手臂、任务和物品规格的示范".into() }
-                else { "Combine local runs matching arm, task and object size".into() }
+                if zh { format!("已生成 ZIP · {count} 条示范 · 排除 {skipped} 条") }
+                else { format!("ZIP ready · {count} examples · {skipped} excluded") }
+            } else if w.evidence["task_mode"] == "pair_transfer" {
+                if zh { "双块搬运 · 导出本次与同批通过的示范，不含视频".into() }
+                else { "Pair transfer · export this run and its verified reference set without video".into() }
             } else if zh {
-                "用当前运行生成可查询的仿真抓取参考包".into()
+                "选择当前运行、历史记录或导入数据集，预览后打包".into()
             } else {
-                "Export this simulation as a grasp reference Skill".into()
+                "Preview this run, history or an imported dataset before export".into()
             };
             self.label(cx, ids!(skill_note), &note);
         }
@@ -165,7 +157,7 @@ impl Panel {
         self.root
             .widget(cx, ids!(room_actions))
             .set_visible(cx, show_baseline);
-        for id in [ids!(plot), ids!(trial_bar)] {
+        for id in [ids!(plot), ids!(trial_bar), ids!(history_bar)] {
             self.root
                 .widget(cx, id)
                 .set_visible(cx, trial && w.selected.is_some());
@@ -601,7 +593,11 @@ impl Panel {
             .map(|v| (v as u32).clamp(1, 60))
             .unwrap_or(20);
         let lang = dorobot_studio_core::i18n::language();
-        let effective_mode = if has_video {
+        let room_movie = has_video && !has_trace && matches!(w.evidence["kind"].as_str(),
+            Some("nano-room-mobile-pick" | "nano-room-stationary-pick"));
+        let effective_mode = if room_movie {
+            EvidenceViewMode::Video
+        } else if has_video {
             self.ev_view_mode
         } else {
             EvidenceViewMode::Curve
@@ -617,7 +613,16 @@ impl Panel {
         frame::set_button_enabled(cx, &self.root.widget(cx, ids!(ev_view_both)), has_video);
         frame::set_button_enabled(cx, &self.root.widget(cx, ids!(ev_view_video)), has_video);
         frame::set_button_enabled(cx, &self.root.widget(cx, ids!(ev_view_curve)), true);
-        let video_status = if has_video {
+        self.root.widget(cx, ids!(ev_view_both)).set_visible(cx, !room_movie);
+        self.root.widget(cx, ids!(ev_view_curve)).set_visible(cx, !room_movie);
+        let video_status = if room_movie {
+            let frames = self.run_video_frames.len();
+            if lang == dorobot_studio_core::i18n::Language::Chinese {
+                format!("整机全程回放 · 抓取时同步腕部视角 · {frames} 帧 · {video_fps} fps")
+            } else {
+                format!("Full run · synchronized wrist view during pickup · {frames} frames · {video_fps} fps")
+            }
+        } else if has_video {
             if lang == dorobot_studio_core::i18n::Language::Chinese {
                 format!("视频轨迹已录制 · {} 帧 · {} fps", self.run_video_frames.len(), video_fps)
             } else {
@@ -638,7 +643,9 @@ impl Panel {
         self.label(
             cx,
             ids!(trace_label),
-            if transfer {
+            if let Some(joint) = w.evidence["graph_joint"].as_str() {
+                joint
+            } else if transfer {
                 "Target surface contacts"
             } else if mobile {
                 "RGB-estimated range · metres"
@@ -662,7 +669,8 @@ impl Panel {
                 format!("10.00 s · {:+.4} rad", trace[trace.len() - 1]),
             )
         } else if let (Some(start), Some(end)) = (trace.first(), trace.last()) {
-            let total_s = w.evidence["steps"].as_f64().unwrap_or(121.0) * 0.01;
+            let dt = if w.evidence["graph_joint"].is_string() { 0.002 } else { 0.01 };
+            let total_s = w.evidence["steps"].as_f64().unwrap_or(121.0) * dt;
             let goal_hint = w.evidence["requested_delta"]
                 .as_f64()
                 .map(|g| {
@@ -674,7 +682,7 @@ impl Panel {
                 })
                 .unwrap_or_default();
             (
-                format!("0.01 s · {start:+.5} rad"),
+                format!("{dt:.3} s · {start:+.5} rad"),
                 format!("{total_s:.2} s · {end:+.5} rad{goal_hint}"),
             )
         } else {
@@ -686,7 +694,10 @@ impl Panel {
         let replay_key = (w.selected.clone(), timeline_len);
         if self.run_replay_key.as_ref() != Some(&replay_key) {
             self.run_replay.reset(timeline_len);
-            if timeline_len > 0 {
+            if room_movie {
+                self.run_replay.seek_index(0);
+                self.run_replay.toggle_play(now);
+            } else if timeline_len > 0 {
                 self.run_replay.seek_index(timeline_len - 1);
             }
             self.run_replay_key = Some(replay_key);
@@ -770,52 +781,25 @@ impl Panel {
             draw_bg +: { light: #(light), promote: #(promote_diag) }
             draw_text +: { light: #(light), promote: #(promote_diag) }
         });
-        let pos = w
-            .history
-            .iter()
-            .position(|p| Some(p) == w.selected.as_ref());
-        let history_key = (
-            w.history.len(),
-            w.selected.clone(),
-            dorobot_studio_core::i18n::language_revision(),
-        );
-        if self.history_labels_key != history_key {
-            self.history_labels_key = history_key;
-            let drop = self.root.drop_down(cx, ids!(trial_selector));
-            if w.history.is_empty() {
-                drop.set_labels(cx, vec![dorobot_studio_core::i18n::tr("No recorded runs")]);
-                drop.set_selected_item(cx, 0);
-                drop.set_disabled(cx, true);
-            } else {
-                let labels = w
-                    .history
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| {
-                        let raw = p.file_name().and_then(|s| s.to_str()).unwrap_or("run");
-                        let short = raw
-                            .split_once('-')
-                            .filter(|(head, rest)| {
-                                head.len() >= 10
-                                    && head.bytes().all(|b| b.is_ascii_digit())
-                                    && !rest.is_empty()
-                            })
-                            .map_or(raw, |(_, rest)| rest);
-                        dorobot_studio_core::i18n::tr(&format!("Run {} · {short}", i + 1))
-                    })
-                    .collect();
+        let zh = lang == dorobot_studio_core::i18n::Language::Chinese;
+        let history = &mut self.run_history;
+        if history.sync(&w.history, w.selected.as_ref(), w.busy(), zh) {
+            self.root.label(cx, ids!(task_filter_label)).set_text(cx, if zh { "任务" } else { "Task" });
+            self.root.label(cx, ids!(range_filter_label)).set_text(cx, if zh { "区间" } else { "Range" });
+            for (id, (labels, selected)) in [
+                (ids!(task_filter), history.tasks()),
+                (ids!(range_filter), history.pages()),
+                (ids!(trial_selector), history.runs(zh)),
+            ] {
+                let drop = self.root.drop_down(cx, id);
+                let disabled = w.busy() || labels.is_empty();
                 drop.set_labels(cx, labels);
-                drop.set_selected_item(cx, pos.unwrap_or(0));
-                drop.set_disabled(cx, false);
+                drop.set_selected_item(cx, selected);
+                drop.set_disabled(cx, disabled);
             }
         }
-        self.root
-            .button(cx, ids!(previous))
-            .set_enabled(cx, !w.busy() && pos.is_some_and(|i| i > 0));
-        self.root.button(cx, ids!(next)).set_enabled(
-            cx,
-            !w.busy() && pos.is_some_and(|i| i + 1 < w.history.len()),
-        );
+        self.root.button(cx, ids!(previous)).set_enabled(cx, !w.busy() && history.step(-1).is_some());
+        self.root.button(cx, ids!(next)).set_enabled(cx, !w.busy() && history.step(1).is_some());
         self.root
             .button(cx, ids!(folder))
             .set_enabled(cx, !w.busy() && w.selected.is_some());

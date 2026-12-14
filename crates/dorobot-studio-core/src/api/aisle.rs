@@ -345,6 +345,9 @@ pub enum Action {
     NewerPlan,
     Run,
     ToggleMobileGrasp,
+    EntranceDemo,
+    PairDemo,
+    CycleGraspVideo,
     FixedRightGrasp,
     SceneRightGrasp,
     SceneLeftGrasp,
@@ -360,7 +363,6 @@ pub enum Action {
     Open,
     Export,
     GenerateSkill,
-    ToggleSkillBatch,
     OpenSkill,
     ExportChange(RevisionSide),
     InspectDecision,
@@ -890,7 +892,6 @@ pub struct Workbench {
     pub evidence: Value,
     pub progress: Value,
     pub selected: Option<PathBuf>,
-    pub skill_batch: bool,
     pub skill_package: Option<(PathBuf, usize, usize)>,
     pub history: Vec<PathBuf>,
     pub prepared: Option<PathBuf>,
@@ -935,6 +936,7 @@ pub struct Workbench {
     pub background_period_s: f32,
     pub observation_clock: ObservationClock,
     pub mobile_grasp: Option<bool>,
+    pub grasp_video: &'static str,
     pub record_video: bool,
     pub record_video_fps: u32,
     pub live_view: Arc<LiveViewControl>,
@@ -976,7 +978,6 @@ impl Workbench {
             evidence: Value::Null,
             progress: Value::Null,
             selected: None,
-            skill_batch: false,
             skill_package: None,
             history: Vec::new(),
             prepared: None,
@@ -1021,6 +1022,7 @@ impl Workbench {
             background_period_s: 1.0,
             observation_clock: ObservationClock::Simulation,
             mobile_grasp: None,
+            grasp_video: "all",
             record_video: true,
             record_video_fps: 20,
             live_view: Arc::new(LiveViewControl::default()),
@@ -1114,6 +1116,9 @@ impl Workbench {
     pub fn running_local_trial(&self) -> bool {
         self.job.as_ref().is_some_and(|job| job.op == "run")
     }
+    pub fn running_room_navigation(&self) -> bool {
+        self.running_local_trial() && self.progress["kind"] == "nano-room-mobile-pick"
+    }
     pub fn preflighting(&self) -> bool {
         self.job
             .as_ref()
@@ -1160,6 +1165,7 @@ impl Workbench {
             "impact": self.impact,
             "compact_visuals": self.compact_visuals,
             "onboard_context": self.onboard_context,
+            "grasp_video": self.grasp_video,
             "record_video": self.record_video,
             "record_video_fps": self.record_video_fps,
             "live_view_mode": self.live_view.mode() as u8,
@@ -1184,6 +1190,9 @@ impl Workbench {
         self.impact = setup["impact"].as_bool().unwrap_or(false);
         self.compact_visuals = setup["compact_visuals"].as_bool().unwrap_or(false);
         self.onboard_context = setup["onboard_context"].as_bool().unwrap_or(false);
+        self.grasp_video = match setup["grasp_video"].as_str() {
+            Some("next") => "next", Some("off") => "off", _ => "all",
+        };
         self.record_video = setup["record_video"].as_bool().unwrap_or(true);
         self.record_video_fps = setup["record_video_fps"]
             .as_u64()
@@ -1443,7 +1452,6 @@ impl Workbench {
     }
 
     fn select_run(&mut self, path: PathBuf) {
-        self.skill_batch = false;
         self.skill_package = None;
         self.decision = None;
         self.dataset = self.dataset_for(&path);
@@ -1872,6 +1880,7 @@ impl Workbench {
     /// Independent fixed-workcell recipe; the currently bound room and controller are preserved.
     pub fn can_generate_skill(&self) -> bool {
         self.selected.is_some() && self.evidence["task_success"] == true
+            && self.evidence["task_mode"] != "stack_transfer"
             && matches!(self.evidence["kind"].as_str(), Some(
                 "nano-right-fixed-transfer" | "nano-left-scene-transfer" |
                 "nano-right-scene-transfer" | "nano-room-mobile-pick" | "nano-room-stationary-pick"
@@ -1883,6 +1892,7 @@ impl Workbench {
     }
 
     fn generate_skill(&mut self) -> io::Result<()> {
+        if self.busy() { return Err(io::Error::other("Another job is running")); }
         if !self.can_generate_skill() {
             return Err(io::Error::other("Select a successful Nano grasp trial"));
         }
@@ -1899,8 +1909,9 @@ impl Workbench {
         let mut cmd = python_command(&studio)?;
         cmd.arg(studio.join("tools/aisle_workbench/export_grasp_skill.py"))
             .arg("--trial").arg(trial).arg("--job").arg(&dir).arg("--out").arg(output);
-        if self.skill_batch {
-            cmd.arg("--batch");
+        cmd.arg("--dialog");
+        if crate::i18n::language() == crate::i18n::Language::Chinese {
+            cmd.arg("--zh");
         }
         fs::create_dir(&dir)?;
         let log = fs::File::create(dir.join("worker.log"))?;
@@ -1910,7 +1921,6 @@ impl Workbench {
             cmd.creation_flags(0x08000000);
         }
         let child = cmd.stdout(log.try_clone()?).stderr(log).spawn()?;
-        self.skill_package = None;
         self.job = Some(Job {
             runner: JobRunner::Subprocess(child), dir, op: "skill", last: Instant::now(),
         });
@@ -1919,11 +1929,18 @@ impl Workbench {
     }
 
     fn grasp(&mut self, use_scene: bool, arm: &str) -> io::Result<()> {
+        self.start_grasp(use_scene, arm, false, false)
+    }
+
+    fn start_grasp(&mut self, use_scene: bool, arm: &str, entrance_demo: bool, pair: bool) -> io::Result<()> {
         if self.busy() { return Err(io::Error::other("Another simulation is running")); }
         if self.robot != Robot::Nano {
             return Err(io::Error::other("Select Nano to run the right-arm workcell"));
         }
-        let snapshot = if use_scene {
+        // Keep the user's current scene and binding intact when running the example.
+        let snapshot = if entrance_demo {
+            Some(include_bytes!("../../../../tools/aisle_workbench/mobile_room/entrance_demo.json").to_vec())
+        } else if use_scene {
             Some(crate::survey::Survey::new(self.root.join("survey")).right_grasp_snapshot().map_err(io::Error::other)?)
         } else { None };
         let studio = crate::runtime::root();
@@ -1932,13 +1949,14 @@ impl Workbench {
         let dir = self.root.join(format!("{now}-Nano-run"));
         fs::create_dir_all(&dir)?;
         let log = fs::File::create(dir.join("worker.log"))?;
-        let mobile = use_scene && arm == "right" && self.mobile_grasp == Some(true);
-        let stationary_lift = use_scene && arm == "right" && self.mobile_grasp == Some(false)
+        let mobile = pair || entrance_demo || (use_scene && arm == "right" && self.mobile_grasp == Some(true));
+        let stationary_lift = !mobile && use_scene && arm == "right" && self.mobile_grasp == Some(false)
             && snapshot.as_deref().and_then(|s| serde_json::from_slice::<Value>(s).ok())
                 .is_some_and(|v| v["target_surfaces"].as_array().is_some_and(Vec::is_empty));
         if mobile || stationary_lift {
             cmd.arg(studio.join("tools/aisle_workbench/mobile_room/run.py"));
             if stationary_lift { cmd.arg("--stationary"); }
+            if pair { cmd.arg("--pair"); }
         } else {
             cmd.arg(studio.join("tools/aisle_workbench/nano_right_transfer.py")).arg("--arm").arg(arm);
         }
@@ -1946,16 +1964,43 @@ impl Workbench {
             .arg("--model-dir").arg(studio.join("data/adora_nano"))
             .arg("--out").arg(&dir)
             .stdout(log.try_clone()?).stderr(log);
-        if let Some(bytes) = snapshot {
+        let record = self.grasp_video != "off";
+        if !record { cmd.arg("--no-video"); }
+        if let Some(mut bytes) = snapshot {
+            if pair {
+                let mut doc: Value = serde_json::from_slice(&bytes)?;
+                doc["target_objects"] = serde_json::json!(["白色方块","黑块"]);
+                let stack = doc["scene"]["instances"].as_array().is_some_and(|objects|
+                    objects.iter().any(|item| item["name"] == "放置台"));
+                if stack {
+                    doc["instruction"] = "从门口出发，将白色方块放到放置台中央，再前往小箱子取黑块，叠在白块上。".into();
+                    doc["target_surfaces"] = serde_json::json!(["放置台","白色方块"]);
+                    doc["parameters"] = serde_json::json!({"task_mode":"stack_transfer","max_stack_offset_m":0.010});
+                    doc["success_criteria"] = serde_json::json!(["两次夹起且搬运不脱落，台面支撑白块，白块支撑黑块，中心相差不足1厘米，松爪后稳定至少0.5秒，无意外碰撞"]);
+                } else {
+                    doc["instruction"] = "从门口出发，将白色方块放到距门墙1.8米、距左墙2米的位置，再把箱上的黑块放在白块往里10厘米处。".into();
+                    doc["target_surfaces"] = serde_json::json!([]);
+                    doc["parameters"] = serde_json::json!({"from_entry_m":1.8,"from_left_m":2.0,"spacing_m":0.10});
+                    doc["success_criteria"] = serde_json::json!(["依次夹起、搬运、松爪并落稳，两块中心偏差均小于2厘米，无意外碰撞"]);
+                }
+                doc["record_video"] = record.into();
+                bytes = serde_json::to_vec_pretty(&doc)?;
+            } else if !mobile && !stationary_lift && record { cmd.arg("--force-video"); }
             let pinned = dir.join("scene-task.json");
             fs::write(&pinned, bytes)?;
             cmd.arg("--scene").arg(pinned);
         }
         let child = cmd.spawn()?;
+        if self.grasp_video == "next" {
+            self.grasp_video = "off";
+            if let Err(e) = self.persist_setup() { eprintln!("Could not persist grasp video setting: {e}"); }
+        }
         self.history.push(dir.clone());
         self.select_run(dir.clone());
         self.live = Some(dir.clone());
-        self.progress = Value::Null;
+        self.progress = if mobile {
+            serde_json::json!({"kind":"nano-room-mobile-pick"})
+        } else { Value::Null };
         self.job = Some(Job { runner: JobRunner::Subprocess(child), dir, op: "run", last: Instant::now() });
         self.status = if mobile { "Running room navigation and right-arm grasp".into() } else if use_scene { format!("Running Nano {arm}-arm scene task") } else { "Running Nano right-arm fixed workcell".into() };
         Ok(())
@@ -2436,11 +2481,6 @@ impl Workbench {
             }
             Action::Export => self.launch("export", Planner::Reference, None),
             Action::GenerateSkill => self.generate_skill(),
-            Action::ToggleSkillBatch => {
-                self.skill_batch = !self.skill_batch;
-                self.skill_package = None;
-                Ok(())
-            }
             Action::ToggleObservationClock => {
                 self.observation_clock = match self.observation_clock {
                     ObservationClock::Simulation => ObservationClock::Wall,
@@ -2491,6 +2531,14 @@ impl Workbench {
             Action::Run if self.robot == Robot::Nano && self.mobile_grasp.is_some() => self.grasp(true, "right"),
             Action::Run => self.launch("run", Planner::Reference, None),
             Action::ToggleMobileGrasp => { self.mobile_grasp = match self.mobile_grasp { None => Some(true), Some(true) => Some(false), Some(false) => None }; Ok(()) },
+            Action::EntranceDemo => self.start_grasp(true, "right", true, false),
+            Action::PairDemo => self.start_grasp(true, "right", false, true),
+            Action::CycleGraspVideo => {
+                self.grasp_video = match self.grasp_video {
+                    "all" => "next", "next" => "off", _ => "all",
+                };
+                self.persist_setup()
+            },
             Action::FixedRightGrasp => self.grasp(false, "right"),
             Action::SceneRightGrasp => self.grasp(true, "right"),
             Action::SceneLeftGrasp => self.grasp(true, "left"),
@@ -2694,6 +2742,10 @@ impl Workbench {
         if success && job.dir.join(artifact).is_file() {
             if job.op == "skill" {
                 let receipt = read(&job.dir, artifact).unwrap_or_default();
+                if receipt["cancelled"] == true {
+                    self.status = "Skill export cancelled".into();
+                    return;
+                }
                 let archive = PathBuf::from(receipt["archive"].as_str().unwrap_or_default());
                 let count = receipt["count"].as_u64().unwrap_or_default() as usize;
                 let skipped = receipt["skipped"].as_u64().unwrap_or_default() as usize;

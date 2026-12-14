@@ -161,16 +161,22 @@ impl Panel {
         self.root.widget(cx, ids!(fixed_right_grasp)).set_visible(cx, is_nano && !self.experiment_open && !w.workers_open);
         self.root.widget(cx, ids!(scene_left_grasp)).set_visible(cx,is_nano && !self.experiment_open && !w.workers_open);
         self.sync_grasp_mode(cx, w, !self.experiment_open && !w.workers_open);
+        let demo = self.root.button(cx, ids!(entrance_demo));
+        self.root.widget(cx, ids!(entrance_demo)).set_visible(cx, is_nano && !self.experiment_open && !w.workers_open);
+        demo.set_enabled(cx, !w.busy());
+        demo.set_text(cx, if dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese {
+            "门口抓取 Demo"
+        } else { "Entry pick demo" });
         let left = self.root.button(cx, ids!(scene_left_grasp));
         left.set_enabled(cx,is_nano && !w.busy());
-        left.set_text(cx, if dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese {"左臂 · 当前场景试抓"} else {"Left arm · scene grasp"});
+        left.set_text(cx, if dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese {"左臂试抓"} else {"Left pick"});
         let scene_btn = self.root.button(cx, ids!(scene_right_grasp));
         self.root.widget(cx, ids!(scene_right_grasp)).set_visible(cx,is_nano && !self.experiment_open && !w.workers_open);
         scene_btn.set_enabled(cx,is_nano && !w.busy());
         scene_btn.set_text(cx, if dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese {if w.mobile_grasp == Some(true) {"运行 · 导航并抓取"} else {"运行 · 原地夹取"}} else if w.mobile_grasp == Some(true) {"Navigate and pick"} else {"Run stationary pick"});
         let btn = self.root.button(cx, ids!(fixed_right_grasp));
         btn.set_enabled(cx, is_nano && !w.busy());
-        btn.set_text(cx, if dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese { "右臂抓方块（固定示例工位）" } else { "Right-arm cube pickup (fixed workcell)" });
+        btn.set_text(cx, if dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese { "固定工位试抓" } else { "Fixed pick" });
         if self.experiment_open {
             self.label(cx, ids!(context_label), "AISLE · Nexus   /   Experiments");
             self.root.experiment_pane(cx, ids!(experiment_pane)).update(cx, w);
@@ -327,12 +333,24 @@ impl Panel {
             mode == LiveViewMode::Live,
         );
 
-        // Per-task Evidence video trace toggle & FPS right on the Run inspector too.
+        self.root.widget(cx, ids!(grasp_bar)).set_visible(cx, is_nano);
+        let policy = self.root.button(cx, ids!(grasp_video));
+        policy.set_enabled(cx, !w.busy());
+        policy.set_text(cx, match (zh, w.grasp_video) {
+            (true,"next") => "抓取 3D · 仅下次", (true,"off") => "抓取 · 仅轨迹",
+            (true,_) => "抓取 3D · 每次", (false,"next") => "Grasp 3D · Next only",
+            (false,"off") => "Grasp · Data only", _ => "Grasp 3D · All",
+        });
+        let pair = self.root.button(cx, ids!(pair_demo));
+        pair.set_enabled(cx, is_nano && !w.busy());
+        pair.set_text(cx, if zh { "白→黑搬运" } else { "White → black" });
+
+        // Controller traces are separate from grasp recordings.
         self.root.button(cx, ids!(run_record_video)).set_text(
             cx,
             match (zh, w.record_video) {
-                (true, true) => "视频轨迹 · 开启",
-                (true, false) => "视频轨迹 · 关闭",
+                (true, true) => "控制器录像 · 开启",
+                (true, false) => "控制器录像 · 关闭",
                 (false, true) => "Video trace · On",
                 (false, false) => "Video trace · Off",
             },
@@ -357,7 +375,10 @@ impl Panel {
             w.record_video && !w.busy(),
         );
 
-        let camera_title_text = if mobile {
+        let camera_title_text = if w.running_room_navigation() {
+            if zh { "整机仿真 · 正在生成全程回放".to_owned() }
+            else { "Mobile pick · rendering full replay".to_owned() }
+        } else if mobile {
             "Onboard head camera · RGB".to_owned()
         } else {
             let win_name = match (zh, win) {
@@ -437,7 +458,9 @@ impl Panel {
         self.label(
             cx,
             ids!(measure_label),
-            if transfer || mobile {
+            if w.running_room_navigation() {
+                if zh { "整机移动夹取" } else { "Mobile pick" }
+            } else if transfer || mobile {
                 "Task telemetry"
             } else if standing {
                 "Balance & joint telemetry"
@@ -445,7 +468,13 @@ impl Panel {
                 "Measured joint response"
             },
         );
-        let text = if !w.busy() && matches!(w.evidence["kind"].as_str(), Some("nano-room-mobile-pick" | "nano-room-stationary-pick" | "nano-right-fixed-transfer" | "nano-right-scene-transfer" | "nano-right-scene-probe" | "nano-left-scene-transfer")) {
+        let text = if w.running_room_navigation() {
+            if zh {
+                "正在仿真导航、停靠和右臂抓取。\n完成后自动打开「证据」，从起点回放整机运动和腕部画面。".into()
+            } else {
+                "Simulating navigation, docking and pickup. Evidence will open with full robot and wrist views.".into()
+            }
+        } else if !w.busy() && matches!(w.evidence["kind"].as_str(), Some("nano-room-mobile-pick" | "nano-room-stationary-pick" | "nano-right-fixed-transfer" | "nano-right-scene-transfer" | "nano-right-scene-probe" | "nano-left-scene-transfer")) {
             fixed_grasp_summary(&w.evidence, lang)
         } else if scene_mode && !w.busy() {
             if w.mobile_grasp == Some(true) { "移动夹取 · 从场景起点导航至选定物块，再从上方夹起。".into() } else { "原地夹取 · 在场景起点执行右臂任务。".into() }
@@ -560,7 +589,16 @@ impl Panel {
         });
         self.root.button(cx, ids!(start_run)).set_text(
             cx,
-            if has_result { "Run again" } else { "Start run" },
+            match (is_nano, w.mobile_grasp, zh) {
+                (true, Some(true), true) => "按当前场景导航抓取",
+                (true, Some(true), false) => "Navigate and pick",
+                (true, Some(false), true) => "按当前场景原地抓取",
+                (true, Some(false), false) => "Stationary pick",
+                (true, None, true) if w.plan["joint"].is_string() => "开始关节测试",
+                (true, None, false) if w.plan["joint"].is_string() => "Start joint test",
+                _ if has_result => "Run again",
+                _ => "Start run",
+            },
         );
         self.root
             .widget(cx, ids!(open_evidence))

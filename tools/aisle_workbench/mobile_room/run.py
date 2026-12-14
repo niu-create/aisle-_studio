@@ -67,6 +67,11 @@ def drive(start, target, heading, room, rects):
 def run(args):
     out = args.out
     doc = json.loads(args.scene.read_bytes())
+    if args.pair:
+        from room_transfer import run_pair
+        return run_pair(args,doc,save)
+    if doc.get("schema") == "aisle-studio-task-v2" and len(doc.get("target_objects") or []) != 1:
+        raise ValueError("请在任务页只勾选一个要抓的物块，清空放置面后点击「使用此任务」。")
     original = GraspScene(args.scene)
     if not original.lift_only:
         raise ValueError('移动夹起保持任务请只选抓取物，并清空放置面。')
@@ -105,7 +110,7 @@ def run(args):
         pinned['scene'].setdefault('registration', {})
         pinned['scene']['registration'] = dict(pinned['scene'].get('registration') or {},
             robot_xy_yaw=[*(dock[:2]-offset), math.degrees(dock[2])])
-        pinned['record_video'], pinned['video_fps'] = True, 10
+        pinned['record_video'], pinned['video_fps'] = not args.no_video, 10
         save(out/'docked-scene.json', pinned)
         scene = GraspScene(out/'docked-scene.json')
         try:
@@ -117,7 +122,7 @@ def run(args):
     else:
         raise ValueError('没有通过整机间隙检查的停靠路线。'+' / '.join(errors))
     add_walls(scene, dock, room)
-    result = ft.run(args.model_dir, out/'grasp', True, scene, 'right',
+    result = ft.run(args.model_dir, out/'grasp', not args.no_video, scene, 'right',
                     planner=lambda m,p,g,a:topdown(m,p,TILT,ROLL), package=False)
     mission = dict(room_m=room.tolist(), start_studio_xy_yaw_deg=reg, target_studio_xy_m=(target-offset).tolist(),
                    map_origin_studio_xy_m=(-offset).tolist(), dock_map=dock.tolist(),
@@ -127,11 +132,19 @@ def run(args):
                    input_sha256=original.digest, input_scene=original.revision)
     save(out/'mission.json', mission)
     save(out/'navigation.json', base.rows)
-    from replay import render_video
-    frames = render_video(out, args.model_dir, scene, room, dock, base.rows)
+    frames = 0
+    if args.no_video:
+        rows = json.loads((out/'grasp/observations.json').read_bytes())
+        save(out/'trajectory.json',[dict(t=r['t'],measured_rad=r['q'][1]) for r in rows])
+        result['graph_joint'] = 'right_j2_pitch'
+    else:
+        from replay import render_video
+        frames = render_video(out, args.model_dir, scene, room, dock, base.rows)
     result.update(kind='nano-room-stationary-pick' if args.stationary else 'nano-room-mobile-pick', video_frames=frames,video_fps=20,
                   route_length_m=length, navigation_sim_s=mission['navigation_sim_s'],
-                  source_scene=original.revision, source_sha256=original.digest)
+                  source_scene=original.revision, source_sha256=original.digest,
+                  replay_model='nano-urdf-visual', navigation_speedup=2,
+                  grasp_start_frame=(len(base.rows)//2+1 if len(base.rows)>1 else 0))
     save(out/'result.json',result)
     return result['task_success']
 
@@ -140,6 +153,8 @@ if __name__=='__main__':
     for flag in ('scene','out','model-dir'):
         parser.add_argument('--'+flag, type=Path, required=True)
     parser.add_argument('--stationary', action='store_true')
+    parser.add_argument('--no-video', action='store_true')
+    parser.add_argument('--pair', action='store_true')
     args=parser.parse_args()
     args.out.mkdir(parents=True,exist_ok=True)
     if (args.out/'result.json').exists():

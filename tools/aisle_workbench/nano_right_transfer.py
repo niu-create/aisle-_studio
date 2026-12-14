@@ -498,6 +498,9 @@ def run(folder, out, video=True, scene=None, arm="right", *, planner=None, packa
     out.mkdir(parents=True, exist_ok=True)
     if scene:
         result.update(binding=dict(scene.binding(), start_pose=start_pose), contact_pairs=contacts)
+    if not video:
+        result["graph_joint"] = joint_names(arm)[1]
+        (out/"trajectory.json").write_text(json.dumps([dict(t=r["t"],measured_rad=r["q"][1]) for r in rows]),encoding="utf8")
     (out / "observations.json").write_text(json.dumps(rows), encoding="utf8")
     (out / "result.json").write_text(json.dumps(result, indent=2), encoding="utf8")
     if package and result["task_success"]:
@@ -628,6 +631,7 @@ if __name__ == "__main__":
     parser.add_argument("--model-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--no-video", action="store_true")
+    parser.add_argument("--force-video", action="store_true")
     parser.add_argument("--scene", type=Path, help="Pinned Studio task JSON")
     parser.add_argument("--arm", choices=("left", "right"))
     args = parser.parse_args()
@@ -655,7 +659,7 @@ if __name__ == "__main__":
     scene = None
     try:
         scene = GraspScene(scene_file)
-        result = run(args.model_dir, args.out, scene.video and not args.no_video, scene, arm)
+        result = run(args.model_dir, args.out, (scene.video or args.force_video) and not args.no_video, scene, arm)
     except (
         ValueError,
         KeyError,

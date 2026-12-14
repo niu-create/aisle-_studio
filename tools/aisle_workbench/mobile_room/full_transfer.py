@@ -42,7 +42,45 @@ def tcp_offset(arm):
     return [0.00971944, 0.00235211 if arm == "left" else -0.00235211, -0.108]
 
 
-def recipe(folder, scene=None, arm="right"):
+def add_replay_meshes(folder, base, assets, mesh_data):
+    """Use Studio's Nano visuals only on the replay model, never in the solver."""
+    robot = ET.parse(folder / "adora_nano.urdf")
+    colors = {m.get("name"): m.find("color").get("rgba") for m in robot.findall("material")}
+    bodies = {b.get("name"): b for b in base.iter("body")}
+    # Three fixed cover/display links share the base frame in the Nano URDF.
+    for link in ("base_cover", "screen_frame", "screen_surface"):
+        bodies[link] = base
+    for link in robot.findall("link"):
+        visual = link.find("visual")
+        if visual is None:
+            continue
+        name = link.get("name")
+        body = bodies[name]
+        source = folder / visual.find("geometry/mesh").get("filename")
+        key = "visual_" + name
+        color = colors[visual.find("material").get("name")]
+        origin = visual.find("origin")
+        # MuJoCo accepts at most 200k triangles in a binary STL. Keep every
+        # triangle, with multiple geometries in the same local link frame.
+        stl = source.read_bytes()
+        count = int.from_bytes(stl[80:84], "little")
+        if not count or len(stl) != 84 + count*50:
+            raise ValueError(f"Invalid Nano mesh: {source.name}")
+        for first in range(0, count, 190000):
+            part = f"{key}_{first}"
+            file = part+".stl"
+            n = min(190000, count-first)
+            mesh_data[file] = stl[:80] + n.to_bytes(4, "little") + stl[84+first*50:84+(first+n)*50]
+            ET.SubElement(assets, "mesh", name=part, file=file, inertia="shell")
+            ET.SubElement(body, "geom", name=part, type="mesh", mesh=part, rgba=color,
+                          pos=origin.get("xyz"), euler=origin.get("rpy"),
+                          contype="0", conaffinity="0", density="0")
+    for g in base.iter("geom"):
+        if not g.get("name", "").startswith("visual_"):
+            g.set("rgba", "0 0 0 0")
+
+
+def recipe(folder, scene=None, arm="right", *, replay_visuals=False, configure_world=None):
     pick, place, edge = (
         (scene.pick, scene.place, scene.edge) if scene else (PICK, PLACE, EDGE)
     )
@@ -172,6 +210,10 @@ def recipe(folder, scene=None, arm="right"):
         rgba=vector([*scene.color, 1]) if scene else ".90 .04 .02 1",
     )
     ET.SubElement(world, "light", pos=".3 -.6 1.2", dir="0 .15 -1", directional="true")
+    if configure_world is not None:
+        configure_world(world, base)
+    if replay_visuals:
+        add_replay_meshes(folder, base, assets, mesh_data)
     model = mj.MjModel.from_xml_string(ET.tostring(xml, encoding="unicode"), assets=mesh_data)
     # Keep a 2 mm near plane when adding the surrounding room expands the scene bounds.
     model.vis.map.znear = 0.002 / model.stat.extent

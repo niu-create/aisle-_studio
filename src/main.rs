@@ -637,6 +637,7 @@ impl App {
             "aisle_run.run_record_video",
             "aisle_run.run_record_fps",
             "aisle_task.grasp_mode", "aisle_run.grasp_mode", "aisle_run.fixed_right_grasp", "aisle_run.scene_right_grasp",
+            "aisle_run.entrance_demo", "aisle_run.grasp_video", "aisle_run.pair_demo",
             "aisle_run.sneak_btn",
             "aisle_task.binding_status",
             "aisle_task.detail",
@@ -4190,6 +4191,7 @@ impl App {
                         "aisle_task.detail",
                         "aisle_run.start_run",
                         "aisle_task.grasp_mode", "aisle_run.grasp_mode", "aisle_run.fixed_right_grasp", "aisle_run.scene_right_grasp",
+                        "aisle_run.entrance_demo", "aisle_run.grasp_video", "aisle_run.pair_demo",
                         "aisle_run.stop_run",
                         "aisle_run.open_evidence",
                         "aisle_run.experiment_mode",
@@ -4644,6 +4646,10 @@ impl App {
                         "aisle_evidence.ev_catalog.ev_param_del",
                         "aisle_evidence.ev_catalog.ev_params_json_toggle",
                         "aisle_evidence.ev_catalog.ev_edit_scene",
+                        "aisle_evidence.task_filter",
+                        "aisle_evidence.range_filter",
+                        "aisle_evidence.previous",
+                        "aisle_evidence.next",
                         "aisle_evidence.trial_selector",
                         "aisle_evidence.run_scrubber.scrub",
                         "aisle_evidence.run_scrubber.play",
@@ -4674,7 +4680,6 @@ impl App {
                         "aisle_evidence.verdict",
                         "aisle_evidence.export",
                         "aisle_evidence.generate_skill",
-                        "aisle_evidence.skill_batch",
                         "aisle_evidence.open_skill",
                         "aisle_evidence.skill_note",
                         "aisle_evidence.replay",
@@ -4804,7 +4809,15 @@ impl MatchEvent for App {
         if self.timer.is_timer(event).is_none() {
             return;
         }
+        let was_running = self.pages.selected() == Some("aisle_run")
+            && self.backend.aisle().is_some_and(|w| w.running_local_trial());
         self.backend.poll();
+        if was_running && self.backend.aisle().is_some_and(|w| {
+            !w.busy() && w.evidence["kind"] == "nano-room-mobile-pick"
+                && (w.evidence["video_frames"].as_u64().unwrap_or(0) > 0 || !w.trace.is_empty())
+        }) {
+            self.navigate("aisle_evidence");
+        }
         self.apply_agent_focus(cx);
         let agent_changed = self.poll_agent_bridge();
         self.execute_native_agent_actions(cx);

@@ -25,7 +25,7 @@ impl Panel {
         control.set_enabled(cx, !w.busy());
         let chinese = dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese;
         control.set_text(cx, match (chinese, w.mobile_grasp) {
-            (true, None) => "切换模式 · 控制器", (true, Some(false)) => "切换模式 · 原地夹取", (true, Some(true)) => "切换模式 · 移动夹取",
+            (true, None) => "模式 · 关节测试", (true, Some(false)) => "模式 · 原地夹取", (true, Some(true)) => "模式 · 移动夹取",
             (false, None) => "Mode · controller", (false, Some(false)) => "Mode · stationary pick", (false, Some(true)) => "Mode · mobile pick",
         });
     }
@@ -33,6 +33,19 @@ impl Panel {
 fn fixed_grasp_summary(result: &serde_json::Value, lang: dorobot_studio_core::i18n::Language) -> String {
     if matches!(result["kind"].as_str(), Some("nano-room-mobile-pick" | "nano-room-stationary-pick")) {
         if let Some(err) = result["error"].as_str() { return err.to_owned(); }
+        if result["task_mode"] == "stack_transfer" {
+            let mm = result["stack_offset_m"].as_f64().unwrap_or_default() * 1000.;
+            let sec = result["stack_stable_s"].as_f64().unwrap_or_default();
+            return if lang == dorobot_studio_core::i18n::Language::Chinese {
+                format!("放置台 → 白块 → 黑块 · 中心偏差 {mm:.2} 毫米 · 松爪后稳定 {sec:.2} 秒")
+            } else { format!("Platform → white → black · offset {mm:.2} mm · stable {sec:.2} s") };
+        }
+        if result["task_mode"] == "pair_transfer" {
+            let mm = |i: usize| result["placements"][i]["error_m"].as_f64().unwrap_or_default()*1000.;
+            return if lang == dorobot_studio_core::i18n::Language::Chinese {
+                format!("依次搬运 · 白块 → 黑块 · 落点偏差 {:.1} / {:.1} 毫米 · 意外接触 {} 类", mm(0), mm(1), result["unexpected_contacts"].as_array().map_or(0, Vec::len))
+            } else { format!("White → black · placement errors {:.1} / {:.1} mm", mm(0), mm(1)) };
+        }
         let distance = result["route_length_m"].as_f64().unwrap_or_default();
         let lift = result["final_lift_m"].as_f64().unwrap_or_default() * 100.;
         let hold = result["final_hold_s"].as_f64().unwrap_or_default();
@@ -82,6 +95,7 @@ fn fixed_grasp_summary(result: &serde_json::Value, lang: dorobot_studio_core::i1
     }
 }
 mod evidence_panel;
+mod evidence_history;
 mod experiment;
 mod joint_inspector;
 pub mod octos_chat;
@@ -184,7 +198,7 @@ impl StudioPlugin for AislePlugin {
             providers_checked: false,
             worker_aliases: Vec::new(),
             workers_loaded: false,
-            history_labels_key: (0, None, 0),
+            run_history: evidence_history::History::default(),
             robot_mode: RobotMode::Model,
             experiment_open:false,
             trial_catalog_open:false,
@@ -635,6 +649,7 @@ script_mod! {
         sub_bar := SubHeaderBar{draw_bg +:{light:mod.widgets.ux.LIGHT}
             ModeBar{local_run := Mode{text:"Simulation"} experiment_mode := Mode{text:"Experiments"}}
             run_heading := InlineHeading{text:"Live simulation"}
+            entrance_demo := mod.widgets.ux.PrimaryButton{text:"Entry pick demo"}
             grasp_mode := SubTool{text:"Stationary pick"}
             scene_left_grasp := SubTool{text:"Left arm · scene grasp"}
             scene_right_grasp := SubTool{text:"Run scene grasp"}
@@ -645,6 +660,10 @@ script_mod! {
         PageBody{
         experiment_pane := ExperimentPane{visible:false}
         normal_run := View{width:Fill height:Fill flow:Down spacing:10
+                    grasp_bar := Bar{
+                        grasp_video := mod.widgets.ux.ToolButton{width:Fit height:32 min_height:32 text:"Grasp 3D · All"}
+                        pair_demo := mod.widgets.ux.ToolButton{width:Fit height:32 min_height:32 text:"White → black"}
+                    }
         empty_run := Card{visible:false width:Fill height:Fit spacing:10 padding:18
             FormTitle{text:"Pre-Flight Readiness Checklist"}
             ready_row_robot := ReadyRow{
@@ -778,6 +797,13 @@ script_mod! {
         }
         ev_catalog := TrialEvidence{visible:false}
         standard_evidence := View{width:Fill height:Fill flow:Down spacing:6
+        history_bar := Bar{visible:false
+            task_filter_label := Section{width:Fit text:"Task"}
+            task_filter := AisleChoice{width:Fill draw_text +:{max_lines:1 text_overflow:Ellipsis}}
+            range_filter_label := Section{width:Fit text:"Range"}
+            range_filter := AisleChoice{width:126}
+            trial_selector := AisleChoice{width:185 draw_text +:{max_lines:1 text_overflow:Ellipsis}}
+        }
         context_label := Section{visible:false}
         room_actions := Bar{room_baseline := mod.widgets.ux.ToolButton{text:"Use as room baseline"} room_details := mod.widgets.ux.ToolButton{text:"Trial details"}}
         device := Card{width:Fill height:Fill
@@ -830,11 +856,10 @@ script_mod! {
         }
         skill_bar := Bar{visible:false
             generate_skill := mod.widgets.ux.PrimaryButton{text:"Generate Skill"}
-            skill_batch := mod.widgets.ux.ToolButton{text:"Include similar runs"}
             open_skill := mod.widgets.ux.ToolButton{visible:false text:"Open Skill folder"}
             skill_note := Body{width:Fill max_lines:2}
         }
-        trial_bar := Bar{trial_selector := AisleChoice{width:200} previous := mod.widgets.ux.ToolButton{text:"Previous run"} next := mod.widgets.ux.ToolButton{text:"Next run"}
+        trial_bar := Bar{previous := mod.widgets.ux.ToolButton{text:"Previous run"} next := mod.widgets.ux.ToolButton{text:"Next run"}
             diagnose_ev := mod.widgets.ux.ToolButton{text:"✦ Diagnose & Fix"
                 draw_bg +:{promote:instance(0.0) pixel:fn(){
                     let sdf=Sdf2d.viewport(self.pos*self.rect_size)
@@ -892,7 +917,7 @@ struct Panel {
     providers_checked: bool,
     worker_aliases: Vec<String>,
     workers_loaded: bool,
-    history_labels_key: (usize, Option<PathBuf>, u64),
+    run_history: evidence_history::History,
     experiment_open:bool,
     trial_catalog_open:bool,
     run_replay: ReplayCursor,
@@ -967,10 +992,12 @@ impl Panel {
         const SMALL: u64 = 4 + 480 * 320 * 3;
         const LARGE: u64 = 4 + 480 * 360 * 3;
         const HD: u64 = 4 + 640 * 400 * 3;
+        const ROOM: u64 = 4 + 1152 * 432 * 3;
         let (width, height) = match meta.len() {
             SMALL => (480, 320),
             LARGE => (480, 360),
             HD => (640, 400),
+            ROOM => (1152, 432),
             _ => return,
         };
         let mut rgb = vec![0; width * height * 3];
@@ -1045,6 +1072,9 @@ impl PluginPanel for Panel {
                     (ids!(binding_stale), Themed::Bg),
                     (ids!(instruction), Themed::Bg),
                     (ids!(robot_choice), Themed::Bg),
+                    (ids!(task_filter), Themed::Bg),
+                    (ids!(range_filter), Themed::Bg),
+                    (ids!(trial_selector), Themed::Bg),
                     (ids!(urdf_ok_chip), Themed::Bg),
                     (ids!(urdf_ok_chip.chip_text), Themed::Text),
                     (ids!(urdf_fk_chip), Themed::Bg),
@@ -1484,7 +1514,18 @@ impl PluginPanel for Panel {
                 }
                 ReplayScrubberAction::None => {}
             }
-            if let Some(idx) = self.root.drop_down(cx, ids!(trial_selector)).selected(actions) {
+            let trial = if let Some(i) = self.root.drop_down(cx, ids!(task_filter)).selected(actions) {
+                self.run_history.choose_group(i)
+            } else if let Some(i) = self.root.drop_down(cx, ids!(range_filter)).selected(actions) {
+                self.run_history.page_start(i)
+            } else if let Some(i) = self.root.drop_down(cx, ids!(trial_selector)).selected(actions) {
+                self.run_history.choose_run(i)
+            } else if self.root.button(cx, ids!(previous)).clicked(actions) {
+                self.run_history.step(-1)
+            } else if self.root.button(cx, ids!(next)).clicked(actions) {
+                self.run_history.step(1)
+            } else { None };
+            if let Some(idx) = trial {
                 b.dispatch(Intent::Aisle(Action::SelectTrial(idx)));
                 return true;
             }
@@ -1606,18 +1647,18 @@ impl PluginPanel for Panel {
             (ids!(newer_job), Action::Worker(WorkerAction::Next)),
             (ids!(cancel_job), Action::Worker(WorkerAction::Cancel)),
             (ids!(fetch_job), Action::Worker(WorkerAction::Fetch)),
+            (ids!(entrance_demo), Action::EntranceDemo),
+            (ids!(pair_demo), Action::PairDemo),
+            (ids!(grasp_video), Action::CycleGraspVideo),
             (ids!(grasp_mode), Action::ToggleMobileGrasp),
             (ids!(start_run), Action::Run),
             (ids!(scene_left_grasp), Action::SceneLeftGrasp),
             (ids!(scene_right_grasp), Action::SceneRightGrasp),
             (ids!(fixed_right_grasp), Action::FixedRightGrasp),
             (ids!(stop_run), Action::Stop),
-            (ids!(previous), Action::Previous),
-            (ids!(next), Action::Next),
             (ids!(folder), Action::Open),
             (ids!(export), Action::Export),
             (ids!(generate_skill), Action::GenerateSkill),
-            (ids!(skill_batch), Action::ToggleSkillBatch),
             (ids!(open_skill), Action::OpenSkill),
         ] {
             if self.root.button(cx, id).clicked(actions) {

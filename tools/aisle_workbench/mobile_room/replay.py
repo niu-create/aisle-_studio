@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 """Evidence frames and MP4 share the same stationary camera azimuth and timestamps."""
 import json
 from pathlib import Path
@@ -10,8 +11,11 @@ from navigation import rot
 def render_video(out, model_dir, scene, room, dock, nav):
     samples=json.loads((out/'grasp/observations.json').read_bytes())
     wrists=json.loads((out/'grasp/frames.json').read_bytes())
-    m,_=recipe(model_dir,scene,'right')
+    m,_=recipe(model_dir,scene,'right',replay_visuals=True)
     d=mj.MjData(m)
+    m.vis.headlight.ambient[:]=.50
+    m.vis.headlight.diffuse[:]=.56
+    m.vis.headlight.specular[:]=.12
     m.vis.global_.offwidth=1152
     m.vis.global_.offheight=400
     robot={i for i in range(m.ngeom) if m.geom_type[i]==mj.mjtGeom.mjGEOM_MESH or m.geom(i).name=='measured_chassis'}
@@ -28,14 +32,16 @@ def render_video(out, model_dir, scene, room, dock, nav):
         cam=mj.MjvCamera()
         cam.azimuth=142
         if grasp:
-            cam.lookat[:]=[.18,-.21,.24]
+            cam.lookat[:]=[.20,-.23,.285]
             cam.elevation=-16
-            cam.distance=.85
+            cam.distance=.91
         else:
             cam.lookat[:]=[*(A@(np.array([x,y])-dock[:2])),.20]
             cam.elevation=-24
-            cam.distance=2.4
+            cam.distance=2.02
         renderer.update_scene(d,camera=cam)
+        # The Nano display and cover include single-sided surfaces.
+        renderer.scene.flags[mj.mjtRndFlag.mjRND_CULL_FACE]=0
         orient=np.eye(3)
         orient[:2,:2]=rot(heading-dock[2])
         shift=np.r_[A@(np.array([x,y])-dock[:2]),0.]
@@ -61,37 +67,15 @@ def render_video(out, model_dir, scene, room, dock, nav):
 
     labels=dict(start='起步',entry='进入房间',transit='前往工位',align='对正',dock='停靠',
                 stopped='停车',approach='俯抓对正',descend='下降',close='闭爪',lift='提起',hold='保持')
-    try:
-        font=ImageFont.truetype('msyh.ttc',21)
-    except OSError:
-        font=ImageFont.load_default()
-    folder=out/'camera'
-    folder.mkdir()
-    count=0
-    movie=cv2.VideoWriter(str(out/'simulation.mp4'),cv2.VideoWriter_fourcc(*'mp4v'),20,(1152,432))
     wrist=cv2.VideoCapture(str(out/'grasp/simulation.mp4'))
-    def emit(image,phase,second=None):
-        nonlocal count
-        canvas=Image.new('RGB',(1152,432),'#111517')
-        draw=ImageDraw.Draw(canvas)
-        draw.text((12,6),'Nano · '+labels.get(phase,phase),font=font)
-        draw.text((590,6),'腕部相机 · 同步仿真 RGB' if second is not None else '导航 ×2',font=font)
-        canvas.paste(image,(0,40))
-        if second is not None:
-            canvas.paste(second.resize((576,384),Image.Resampling.BILINEAR),(576,40))
-        rgb=cv2.cvtColor(np.asarray(canvas),cv2.COLOR_RGB2BGR)
-        movie.write(rgb)
-        ok,data=cv2.imencode('.jpg',rgb,[cv2.IMWRITE_JPEG_QUALITY,85])
-        if not ok:
-            raise IOError('回放帧编码失败')
-        (folder/f'{count:05d}.jpg').write_bytes(data.tobytes())
-        count+=1
     try:
-        if not movie.isOpened() or not wrist.isOpened():
-            raise IOError('无法打开回放编码器或腕部录像')
-        with mj.Renderer(m,height=384,width=1152) as wide,mj.Renderer(m,height=384,width=576) as close:
-            for row in nav[::2]:
-                emit(frame(wide,row['pose'],samples[0],False),row['phase'])
+        if not wrist.isOpened() or not wrists:
+            raise IOError('无法打开腕部录像')
+        with recorder(out,labels) as emit, mj.Renderer(m,height=384,width=1152) as wide,mj.Renderer(m,height=384,width=576) as close:
+            if len(nav)>1:
+                for row in nav[:-1:2]:
+                    emit(frame(wide,row['pose'],samples[0],False),row['phase'],row['t'])
+                emit(frame(wide,nav[-1]['pose'],samples[0],False),'stopped',nav[-1]['t'])
             for record in wrists:
                 ok,view=wrist.read()
                 if not ok:
@@ -100,8 +84,131 @@ def render_video(out, model_dir, scene, room, dock, nav):
                 outer=frame(close,dock,sample,True)
                 inner=Image.fromarray(cv2.cvtColor(view,cv2.COLOR_BGR2RGB))
                 for _ in range(2):
-                    emit(outer,sample['phase'],inner)
+                    emit(outer,sample['phase'],nav[-1]['t']+record['t'],inner)
+    finally:
+        wrist.release()
+    return len(list((out/'camera').glob('*.jpg')))
+
+
+@contextmanager
+def recorder(out,labels):
+    try:
+        font=ImageFont.truetype('msyh.ttc',21)
+    except OSError:
+        font=ImageFont.load_default()
+    folder=out/'camera'
+    folder.mkdir()
+    count=0
+    movie=cv2.VideoWriter(str(out/'simulation.mp4'),cv2.VideoWriter_fourcc(*'mp4v'),20,(1152,432))
+    def emit(image,phase,t,second=None):
+        nonlocal count
+        canvas=Image.new('RGB',(1152,432),'#111517')
+        draw=ImageDraw.Draw(canvas)
+        title=labels.get(phase,phase)
+        if second is not None:
+            title={'start':'准备抓取','align':'抬高并对正'}.get(phase,title)
+        draw.text((12,6),'Nano 整机 · '+title,font=font)
+        draw.text((590,6),'腕部相机 · 同步仿真 RGB' if second is not None else '导航 ×2',font=font)
+        draw.text((965,6),f'仿真 {t:.1f} 秒',font=font)
+        canvas.paste(image,(0,40))
+        if second is not None:
+            canvas.paste(second.resize((576,384),Image.Resampling.BILINEAR),(576,40))
+        rgb=cv2.cvtColor(np.asarray(canvas),cv2.COLOR_RGB2BGR)
+        if count % 4 == 0 or phase == 'stopped':
+            # Same pixels as the evidence movie. A viewer holding an old
+            # preview on Windows must never abort a simulation.
+            try:
+                tmp=out/'preview.rgb.tmp'
+                tmp.write_bytes((count+1).to_bytes(4,'big')+canvas.tobytes())
+                tmp.replace(out/'preview.rgb')
+            except OSError:
+                pass
+        movie.write(rgb)
+        ok,data=cv2.imencode('.jpg',rgb,[cv2.IMWRITE_JPEG_QUALITY,85])
+        if not ok:
+            raise IOError('回放帧编码失败')
+        (folder/f'{count:05d}.jpg').write_bytes(data.tobytes())
+        count+=1
+    try:
+        if not movie.isOpened():
+            raise IOError('无法打开视频编码器')
+        yield emit
     finally:
         movie.release()
-        wrist.release()
-    return count
+    # Do not publish successful evidence if the encoded movie lost any frames.
+    check=cv2.VideoCapture(str(out/'simulation.mp4'))
+    try:
+        if not check.isOpened() or not count or int(check.get(cv2.CAP_PROP_FRAME_COUNT))!=count:
+            raise IOError('整机回放不完整')
+    finally:
+        check.release()
+
+
+def render_pair(out,m,rows):
+    """Replay measured free-body poses, including the first object during the second trip."""
+    d=mj.MjData(m)
+    m.vis.headlight.ambient[:]=.56
+    m.vis.headlight.diffuse[:]=.52
+    m.vis.headlight.specular[:]=.12
+    m.vis.global_.offwidth=1152
+    m.vis.global_.offheight=400
+    stacking=any(m.geom(i).name=='platform' for i in range(m.ngeom))
+    walls={m.geom(i).id for i in range(m.ngeom) if m.geom(i).name.startswith('wall')}
+    floor=m.geom('floor').id
+    labels=dict(entry='从门口出发',transit='前往小箱子',dock='接近物块',stop='停靠',
+                descend='下降',close='闭爪',lift='提起',hold='确认提起',carry='搬运',
+                lower='降低',open='松爪',retreat='撤离',settle='落稳',
+                raise_clear='抬高避让',reset='准备取黑块')
+    # The virtual optical centre is inside the CAD housing. Suppress only
+    # its own shell for this view, retaining fingers, targets and floor.
+    wrist_options=mj.MjvOption()
+    wrist_options.geomgroup[5]=0
+    for i in range(m.ngeom):
+        if m.geom(i).name.startswith('visual_right_wrist'):
+            m.geom_group[i]=5
+    def frame(renderer,camera):
+        if camera=='wrist_top':
+            renderer.update_scene(d,camera=camera,scene_option=wrist_options)
+        else:
+            renderer.update_scene(d,camera=camera)
+        renderer.scene.flags[mj.mjtRndFlag.mjRND_CULL_FACE]=0
+        for g in renderer.scene.geoms[:renderer.scene.ngeom]:
+            if int(g.objtype)!=int(mj.mjtObj.mjOBJ_GEOM):
+                continue
+            if g.objid==floor:
+                g.type=mj.mjtGeom.mjGEOM_BOX
+                g.size[:]=[2.,1.5,.01]
+                g.pos[:]=[0,0,-.0443]
+            elif g.objid in walls:
+                g.size[2]=.05
+                g.pos[2]=.0157
+        return Image.fromarray(renderer.render().copy())
+    with recorder(out,labels) as emit, mj.Renderer(m,height=384,width=1152) as wide, mj.Renderer(m,height=384,width=576) as close:
+        for row in rows[::5]:
+            xy=np.array(row['base_xy_m'])
+            d.qpos[:2]=xy
+            d.qpos[2:8]=row['q']
+            d.qpos[8:]=np.ravel(row['objects'])
+            mj.mj_forward(m,d)
+            cam=mj.MjvCamera()
+            cam.azimuth=114
+            drive=row['phase'] in ('entry','transit','dock','carry')
+            if drive:
+                cam.lookat[:]=[*(xy*.72),.12]
+                cam.elevation=-36
+                cam.distance=2.12
+                outer=frame(wide,cam)
+                wrist=None
+            else:
+                cam.lookat[:]=[*(xy+[.085,-.29]),.115]
+                cam.elevation=-18
+                cam.distance=.66
+                if stacking and row['phase'] in ('lower','open','retreat','settle'):
+                    cam.lookat[:]=[*(xy+[.085,-.36]),.125]
+                    cam.elevation=-12
+                    cam.distance=.48
+                outer=frame(close,cam)
+                wrist=frame(close,'wrist_top')
+            for _ in range(1 if drive else 2):
+                emit(outer,('白块' if row['target']==0 else '黑块')+' · '+labels[row['phase']],row['t'],wrist)
+    return len(list((out/'camera').glob('*.jpg')))
