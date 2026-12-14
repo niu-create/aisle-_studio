@@ -4680,6 +4680,7 @@ impl App {
                         "aisle_evidence.verdict",
                         "aisle_evidence.export",
                         "aisle_evidence.generate_skill",
+                        "aisle_evidence.choose_skill_data",
                         "aisle_evidence.open_skill",
                         "aisle_evidence.skill_note",
                         "aisle_evidence.replay",

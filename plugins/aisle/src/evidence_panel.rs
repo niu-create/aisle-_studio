@@ -121,6 +121,18 @@ impl Panel {
             let generate = self.root.button(cx, ids!(generate_skill));
             generate.set_enabled(cx, !w.busy());
             generate.set_text(cx, if zh { "生成 Skill" } else { "Generate Skill" });
+            let mode = w.evidence["task_mode"].as_str();
+            let pair = matches!(mode, Some("pair_transfer" | "stack_transfer"));
+            let choose = self.root.button(cx, ids!(choose_skill_data));
+            self.root.widget(cx, ids!(choose_skill_data)).set_visible(cx, !pair || w.selected.as_ref()
+                .is_some_and(|p| p.join("pair-reference-runs.json").is_file()));
+            choose.set_enabled(cx, !w.busy());
+            choose.set_text(cx, match (zh, pair) {
+                (true, true) => "生成同批 Skill",
+                (true, false) => "选择数据…",
+                (false, true) => "Export batch",
+                (false, false) => "Choose data…",
+            });
             self.root.widget(cx, ids!(open_skill)).set_visible(cx, w.skill_package.is_some());
             self.root.button(cx, ids!(open_skill)).set_text(cx, if zh { "打开 Skill 目录" } else { "Open Skill folder" });
             let note = if w.generating_skill() {
@@ -130,13 +142,16 @@ impl Panel {
             } else if let Some((_, count, skipped)) = &w.skill_package {
                 if zh { format!("已生成 ZIP · {count} 条示范 · 排除 {skipped} 条") }
                 else { format!("ZIP ready · {count} examples · {skipped} excluded") }
-            } else if w.evidence["task_mode"] == "pair_transfer" {
-                if zh { "双块搬运 · 导出本次与同批通过的示范，不含视频".into() }
-                else { "Pair transfer · export this run and its verified reference set without video".into() }
+            } else if mode == Some("stack_transfer") {
+                if zh { "本次叠放 · 白块上台，黑块叠在白块上 · 不含视频".into() }
+                else { "This run · stack black on white on the platform · no video".into() }
+            } else if mode == Some("pair_transfer") {
+                if zh { "本次搬运 · 白块和黑块并排放置 · 不含视频".into() }
+                else { "This run · place white and black side by side · no video".into() }
             } else if zh {
-                "选择当前运行、历史记录或导入数据集，预览后打包".into()
+                "直接生成当前记录，或选择历史记录和导入数据集".into()
             } else {
-                "Preview this run, history or an imported dataset before export".into()
+                "Export this run directly, or select history or an imported dataset".into()
             };
             self.label(cx, ids!(skill_note), &note);
         }

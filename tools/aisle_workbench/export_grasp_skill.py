@@ -433,15 +433,17 @@ if __name__ == "__main__":
     parser.add_argument("--trial", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--job", type=Path, required=True)
-    parser.add_argument("--batch", action="store_true")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--batch", action="store_true")
+    scope.add_argument("--current", action="store_true")
     parser.add_argument("--dialog", action="store_true")
     parser.add_argument("--zh", action="store_true")
     args = parser.parse_args()
     args.job.mkdir(parents=True, exist_ok=True)
     try:
-        if read(args.trial/"result.json").get("task_mode") == "pair_transfer":
+        if read(args.trial/"result.json").get("task_mode") in ("pair_transfer", "stack_transfer"):
             from export_pair import export_pair
-            receipt = export_pair(args.trial, args.out)
+            receipt = export_pair(args.trial, args.out, include_refs=not args.current)
         elif args.dialog:
             from skill_dialog import choose_skill
             receipt = choose_skill(args.trial, args.out, args.zh)

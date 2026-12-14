@@ -7,6 +7,11 @@ from itertools import groupby
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = 'nano_pair_transfer'
+STACK_TOOL = 'nano_stack_transfer'
+
+
+def stack_metrics(result):
+    return {key: result[key] for key in ('support_chain', 'stack_offset_m', 'stack_stable_s')}
 
 
 def stages(rows):
@@ -35,6 +40,10 @@ def run(request):
     exact=white==ref['white_xy_m'] and black==ref['black_xy_m']
     if not exact and not (.24<=white[0]<=1.14 and .12<=white[1]<=.49 and .25<=black[0]<=1.12 and -.43<=black[1]<=-.16):
         return dict(status='outside_test_region',execution_authorized=False)
+    mission=json.loads((ROOT/'mission.json').read_bytes())
+    stack=mission.get('stack')
+    if bool(stack) != ('stack' in ref) or (stack and ref['stack'] != stack):
+        raise ValueError('Mission and reference differ')
     if exact:
         answer=ref
     else:
@@ -51,9 +60,12 @@ def run(request):
             return dict(status='simulation_failed',execution_authorized=False,checks=check)
         answer=dict(white_xy_m=white,black_xy_m=black,placements=check['placements'],
                     route_length_m=check['route_length_m'],stages=stages(rows))
+        if stack:
+            answer.update(stack=stack, **stack_metrics(check))
     return dict(status='simulation_reference' if exact else 'simulation_passed',
                 execution_authorized=False,frame='room_center',arm='right',yaw_deg=0,
-                joint_order=json.loads((ROOT/'mission.json').read_bytes())['joint_names'],plan=answer)
+                task_mode='stack_transfer' if stack else 'pair_transfer',
+                joint_order=mission['joint_names'],plan=answer)
 
 
 def main():

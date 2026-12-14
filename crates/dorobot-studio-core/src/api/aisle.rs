@@ -363,6 +363,7 @@ pub enum Action {
     Open,
     Export,
     GenerateSkill,
+    ChooseSkillData,
     OpenSkill,
     ExportChange(RevisionSide),
     InspectDecision,
@@ -1880,7 +1881,6 @@ impl Workbench {
     /// Independent fixed-workcell recipe; the currently bound room and controller are preserved.
     pub fn can_generate_skill(&self) -> bool {
         self.selected.is_some() && self.evidence["task_success"] == true
-            && self.evidence["task_mode"] != "stack_transfer"
             && matches!(self.evidence["kind"].as_str(), Some(
                 "nano-right-fixed-transfer" | "nano-left-scene-transfer" |
                 "nano-right-scene-transfer" | "nano-room-mobile-pick" | "nano-room-stationary-pick"
@@ -1891,11 +1891,12 @@ impl Workbench {
         self.job.as_ref().is_some_and(|job| job.op == "skill")
     }
 
-    fn generate_skill(&mut self) -> io::Result<()> {
+    fn generate_skill(&mut self, choose: bool) -> io::Result<()> {
         if self.busy() { return Err(io::Error::other("Another job is running")); }
         if !self.can_generate_skill() {
             return Err(io::Error::other("Select a successful Nano grasp trial"));
         }
+        self.skill_package = None;
         let trial = self.selected.as_ref().unwrap();
         let studio = crate::runtime::root();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
@@ -1909,7 +1910,11 @@ impl Workbench {
         let mut cmd = python_command(&studio)?;
         cmd.arg(studio.join("tools/aisle_workbench/export_grasp_skill.py"))
             .arg("--trial").arg(trial).arg("--job").arg(&dir).arg("--out").arg(output);
-        cmd.arg("--dialog");
+        if choose {
+            cmd.arg("--dialog");
+        } else {
+            cmd.arg("--current");
+        }
         if crate::i18n::language() == crate::i18n::Language::Chinese {
             cmd.arg("--zh");
         }
@@ -2480,7 +2485,8 @@ impl Workbench {
                 }
             }
             Action::Export => self.launch("export", Planner::Reference, None),
-            Action::GenerateSkill => self.generate_skill(),
+            Action::GenerateSkill => self.generate_skill(false),
+            Action::ChooseSkillData => self.generate_skill(true),
             Action::ToggleObservationClock => {
                 self.observation_clock = match self.observation_clock {
                     ObservationClock::Simulation => ObservationClock::Wall,

@@ -856,6 +856,7 @@ script_mod! {
         }
         skill_bar := Bar{visible:false
             generate_skill := mod.widgets.ux.PrimaryButton{text:"Generate Skill"}
+            choose_skill_data := mod.widgets.ux.ToolButton{visible:false text:"Choose data…"}
             open_skill := mod.widgets.ux.ToolButton{visible:false text:"Open Skill folder"}
             skill_note := Body{width:Fill max_lines:2}
         }
@@ -1659,6 +1660,7 @@ impl PluginPanel for Panel {
             (ids!(folder), Action::Open),
             (ids!(export), Action::Export),
             (ids!(generate_skill), Action::GenerateSkill),
+            (ids!(choose_skill_data), Action::ChooseSkillData),
             (ids!(open_skill), Action::OpenSkill),
         ] {
             if self.root.button(cx, id).clicked(actions) {
