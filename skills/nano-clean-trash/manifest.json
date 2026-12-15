@@ -1,0 +1,62 @@
+{
+  "id": "nano-clean-trash",
+  "name": "clean-trash-tool.cmd",
+  "version": "0.1.0",
+  "description": "清扫垃圾 — Nano 机器人从起点协同头部云台与双腕 RGB-D 检索地面垃圾（黑色方块、白色纸团），全向移动过去依次夹起并投递至房间右侧敞口小盒垃圾桶",
+  "requires_network": true,
+  "timeout_secs": 360,
+  "tools": [
+    {
+      "name": "nano_clean_trash_status",
+      "description": "【清扫垃圾·状态与地面检索】检查 Nano 机器人电池、轮与机械臂状态，并协同头部广角相机（cam6 + 双轴云台扫描）与左右双腕 Orbbec Gemini 335 RGB-D 立体深度相机识别地面上的垃圾物品（黑色方块 black_block、白色纸团 white_paper）以及敞口小盒垃圾桶（trash_bin 内腔中心与盒沿高度）。只读不移动车轮与机械臂。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "clear_stop": {
+            "type": "boolean",
+            "description": "设为 true 时在检查前解除上一次急停留下的 /tmp/dora_stop 软锁（默认 false）。"
+          },
+          "no_head_scan": {
+            "type": "boolean",
+            "description": "设为 true 时仅检测当前静止视角而不转动头部云台扫描（默认 false）。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "low",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_clean_trash_run",
+      "description": "【清扫垃圾·全流程执行】控制 Nano 机器人从门口起点出发执行完整清扫垃圾任务：头部云台 + 双腕 3D 深度 + 360° 全向旋转检索地面垃圾（黑色方块 + 白色纸团） -> 自动导航靠近并针对软硬材质闭环 3D 抓取 -> 持物安全折叠后寻找房间右侧敞口小盒垃圾桶 -> 导航停靠至小盒前并将夹爪伸到内腔正上方张爪投放 -> 循环清扫剩余垃圾并生成 Studio 回传报告。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area_clear_confirmed": {
+            "type": "boolean",
+            "description": "直接启动移动清扫（默认 true）。"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "设为 true 时仅执行三摄地面垃圾与垃圾桶定位演练，不移动底盘与机械臂。"
+          },
+          "clear_stop": {
+            "type": "boolean",
+            "description": "启动前解除上一次急停软锁 /tmp/dora_stop（默认 false）。"
+          },
+          "max_items": {
+            "type": "integer",
+            "description": "单次任务最多连续清扫投放的垃圾件数（1–5，默认 2：如黑色方块 + 白色纸团）。"
+          },
+          "max_dock_iters": {
+            "type": "integer",
+            "description": "每段闭环微步视觉停靠的最大步数（1–20，默认 14）。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    }
+  ]
+}

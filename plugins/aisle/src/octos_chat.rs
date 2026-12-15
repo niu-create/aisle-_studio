@@ -886,6 +886,7 @@ script_mod! {
                         }
                     }
                     q_check := QuickActionBtn{text: "✦ 检查机器人连接与三路相机状态"}
+                    q_clean_trash := QuickActionBtn{text: "✦ 一键清扫地面垃圾（方块+纸团）"}
                     q_nav_grasp := QuickActionBtn{text: "✦ 自动导航过去夹取黑色方块"}
                     q_confirm_nav := QuickActionBtn{text: "✓ 确认无人，可以移动夹取"}
                     q_static_grasp := QuickActionBtn{text: "✦ 夹取地上的黑色方块（原地右臂）"}
@@ -1120,6 +1121,7 @@ impl Widget for OctosSkillPane {
 
         let quick_map: &[(&[LiveId], &str)] = &[
             (ids!(q_check), "检查机器人连接"),
+            (ids!(q_clean_trash), "清扫垃圾"),
             (ids!(q_nav_grasp), "自动导航过去夹取黑色方块"),
             (ids!(q_confirm_nav), "确认无人，可以移动夹取"),
             (ids!(q_static_grasp), "夹取地上的黑色方块"),
@@ -1172,6 +1174,7 @@ impl Widget for OctosSkillPane {
                     (ids!(quick_card), frame::Themed::Bg),
                     (ids!(quick_title), frame::Themed::Text),
                     (ids!(q_check), frame::Themed::Both),
+                    (ids!(q_clean_trash), frame::Themed::Both),
                     (ids!(q_nav_grasp), frame::Themed::Both),
                     (ids!(q_confirm_nav), frame::Themed::Both),
                     (ids!(q_static_grasp), frame::Themed::Both),
