@@ -1,0 +1,60 @@
+{
+  "id": "nano-right-ground-grasp",
+  "name": "grasp-tool.cmd",
+  "version": "0.2.0",
+  "description": "Nano robot right-arm (A) 3D camera-guided black block grasp, lift, gentle place-back, and fold",
+  "requires_network": true,
+  "timeout_secs": 240,
+  "tools": [
+    {
+      "name": "nano_right_grasp_status",
+      "description": "检查 Nano 机器人右臂（A臂）SSH 连接、关节温度与扭矩预检、三路摄像头（头部 cam6 + 右腕 RGB-D 8891 + 左腕 cam16）快照以及黑色方块 3D 识别状态 (right arm, black block, grasp, status, preflight)。执行右臂抓取前应先调用此工具。只读不移动机械臂。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "risk": "low",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_right_grasp_run",
+      "description": "执行 Nano 机器人右臂（A臂）双摄 3D 闭环夹取黑色方块任务 (right arm grasp black block, pick and place block)：极坐标手眼映射 + 高空 J1 立体深度闭环对准 + 4 步反馈下探 + 零速完全闭爪 + 抬升 9.5cm 三重传感器校验 + 到位平稳放回纸盒并归位卸力。默认 dry_run=false 会真实移动右臂，必须确认周围 50 cm 内无人后传 area_clear_confirmed=true。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area_clear_confirmed": {
+            "type": "boolean",
+            "description": "现场人员已确认机器人右臂周围 50 cm 内无人可安全启动（确认后设为 true）。"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "设为 true 时仅读取右腕 RGB-D 识别黑色方块并解算逆运动学轨迹，不移动机械臂。"
+          },
+          "allow_j2_recover": {
+            "type": "boolean",
+            "description": "当右臂停在折叠限位附近导致 j2 低位软告警时允许平滑恢复（默认 false）。"
+          },
+          "target_uv": {
+            "type": "string",
+            "description": "可选：手动指定右腕相机图像中的目标像素坐标 'u,v'（默认留空，由 3D 凸起算法自动识别黑色方块）。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_right_grasp_fold",
+      "description": "控制 Nano 机器人右臂（A臂）松开夹爪、平滑收回初始折叠姿态 REST_A 并释放舵机扭矩 (fold right arm, reset right arm, end right arm task)。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    }
+  ]
+}
