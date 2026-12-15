@@ -1,0 +1,93 @@
+{
+  "id": "nano-mobile-grasp",
+  "name": "mobile-grasp-tool.cmd",
+  "version": "0.3.0",
+  "description": "Nano robot 3-camera + dual-wrist RGB-D visual search with 2-axis step-by-step head gimbal scan, omni-base closed-loop docking, seamless right-arm grasp handoff, and global emergency stop",
+  "requires_network": true,
+  "timeout_secs": 300,
+  "tools": [
+    {
+      "name": "nano_stop_all",
+      "description": "全局紧急停止 Nano 机器人底盘与云台（写入 /tmp/dora_stop 急停锁、取消 Dora 导航任务、三轮轮速立即清零并关闭底盘与云台舵机扭矩）。当用户发送“急停”、“停下”、“立即停止”时最高优先级调用。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "risk": "low",
+      "concurrency_class": "parallel_safe"
+    },
+    {
+      "name": "nano_mobile_grasp_status",
+      "description": "检查 Nano 机器人移动抓取状态（保持底盘三轮与双臂零扭矩不动；若当前头部相机未识别到目标物品，自动驱动头部双轴云台 ID 10/11 在安全区域内上下左右微步转动扫描寻物并对准）：读取电池电压、全向三轮（ID 7/8/9）速度模式与温度、头部双轴云台（ID 10/11）、右臂关节状态，并融合头部广角相机（cam6）+ 右腕 RGB-D + 左腕 RGB-D 检测房间内目标物品在底盘坐标系下的 3D 位置、停靠误差与前方净空。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "clear_stop": {
+            "type": "boolean",
+            "description": "设为 true 时在预检前解除上一次急停留下的 /tmp/dora_stop 软锁（默认 false）。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "low",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_mobile_grasp_dock",
+      "description": "仅执行三摄融合寻物与全向底盘闭环精停靠（不执行最后闭爪抓取）：通过头部相机云台扫描 + 右腕潜望镜 RGB-D + 左腕 RGB-D 锁定目标物品，采用 Kiwi 全向底盘微步闭环（Look-Move-Look <=22cm/步 + 双腕 3D 前方避障）将目标精确停入右臂最佳抓取甜区 [0.352, -0.212] m (±2.5 cm)。必须确认机器人周围 1 米内无人且地面无障碍后传 area_clear_confirmed=true。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area_clear_confirmed": {
+            "type": "boolean",
+            "description": "现场人员已确认机器人周围 1 米范围内无人且地面无障碍（确认后设为 true）。"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "设为 true 时仅读取三路相机融合定位与停靠误差，不移动底盘。"
+          },
+          "clear_stop": {
+            "type": "boolean",
+            "description": "启动前解除上一次急停软锁 /tmp/dora_stop（默认 false）。"
+          },
+          "max_dock_iters": {
+            "type": "integer",
+            "description": "最大闭环微步停靠轮数（1–15，默认 8）。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_mobile_grasp_run",
+      "description": "执行 Nano 机器人房间自主寻物、全向底盘闭环导航精停靠并无缝衔接右臂 3D 闭环夹取完整任务 (mobile grasp, navigate and pick up item)：头部相机 + 双腕 RGB-D 协同定位物品 -> 全向底盘多步闭环停靠至 [0.352, -0.212] m 甜区并校验轮速清零卸力 -> 自动交接已验证的右臂 3D 闭环夹取技能完成抓取、抬升校验、放回与折叠，并输出 Studio 对接回传报告 episode_feedback.json。必须确认周围 1 米内无人且地面无障碍后传 area_clear_confirmed=true。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area_clear_confirmed": {
+            "type": "boolean",
+            "description": "现场人员已确认机器人周围 1 米范围内无人且地面无障碍（确认后设为 true）。"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "设为 true 时仅读取三路相机融合定位与停靠误差，不移动底盘或机械臂。"
+          },
+          "clear_stop": {
+            "type": "boolean",
+            "description": "启动前解除上一次急停软锁 /tmp/dora_stop（默认 false）。"
+          },
+          "max_dock_iters": {
+            "type": "integer",
+            "description": "最大闭环微步停靠轮数（1–15，默认 8）。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    }
+  ]
+}
