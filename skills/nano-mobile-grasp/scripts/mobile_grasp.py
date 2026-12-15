@@ -86,17 +86,33 @@ def get_robot_password():
     raise RuntimeError("Robot password not found in NANO_ROBOT_PASSWORD or Windows Credential Manager")
 
 
+def _find_paramiko_lib():
+    env_lib = os.environ.get("NANO_PARAMIKO_LIB")
+    cands = [Path(env_lib)] if env_lib else []
+    cands.extend(p / "nano控制" / "NanoPad" / "lib" for p in SKILL.parents)
+    cands.append(Path(r"D:\nano控制\NanoPad\lib"))
+    return next((c for c in cands if c.exists()), None)
+
+
+def _find_known_hosts():
+    for p in SKILL.parents:
+        kh = p / ".tools" / "valve-preflight-known-hosts.tmp"
+        if kh.exists():
+            return kh
+    return None
+
+
 def open_paramiko():
-    lib = SKILL.parents[5].parent / "nano控制" / "NanoPad" / "lib"
-    if lib.exists() and str(lib) not in sys.path:
+    lib = _find_paramiko_lib()
+    if lib is not None and str(lib) not in sys.path:
         sys.path.insert(0, str(lib))
     import paramiko  # noqa: PLC0415
 
     pw = get_robot_password()
     user, host = HOST.split("@", 1)
     cl = paramiko.SSHClient()
-    kh = SKILL.parents[5] / ".tools" / "valve-preflight-known-hosts.tmp"
-    if kh.exists():
+    kh = _find_known_hosts()
+    if kh is not None:
         cl.load_host_keys(str(kh))
     else:
         cl.set_missing_host_key_policy(paramiko.AutoAddPolicy())

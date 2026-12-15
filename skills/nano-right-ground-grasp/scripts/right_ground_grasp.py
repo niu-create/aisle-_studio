@@ -131,8 +131,10 @@ def deploy():
 def _fast_deploy_and_preflight():
     """0.8s paramiko fast-path (avoids 3x 9s Windows SSH_ASKPASS delays in Octos chat), with fallback to ssh/scp."""
     pw = os.environ.get("NANO_ROBOT_PASSWORD")
-    lib = SKILL.parents[5].parent / "nano控制" / "NanoPad" / "lib"
-    if not pw or "@" not in HOST or not lib.exists():
+    env_lib = os.environ.get("NANO_PARAMIKO_LIB")
+    lib_cands = ([Path(env_lib)] if env_lib else []) + [p / "nano控制" / "NanoPad" / "lib" for p in SKILL.parents] + [Path(r"D:\nano控制\NanoPad\lib")]
+    lib = next((c for c in lib_cands if c.exists()), None)
+    if not pw or "@" not in HOST or lib is None:
         return None
     if str(lib) not in sys.path:
         sys.path.insert(0, str(lib))
@@ -153,8 +155,8 @@ def _fast_deploy_and_preflight():
         f"raise SystemExit(p.returncode)\n"
     )
     with paramiko.SSHClient() as cl:
-        kh = SKILL.parents[5] / ".tools" / "valve-preflight-known-hosts.tmp"
-        if kh.exists():
+        kh = next((p / ".tools" / "valve-preflight-known-hosts.tmp" for p in SKILL.parents if (p / ".tools" / "valve-preflight-known-hosts.tmp").exists()), None)
+        if kh is not None:
             cl.load_host_keys(str(kh))
         else:
             cl.set_missing_host_key_policy(paramiko.AutoAddPolicy())
@@ -194,9 +196,13 @@ def cam_base():
     b = os.environ.get("NANO_CAMERA_BASE")
     if b:
         return b.rstrip("/")
-    route = Path(SKILL.parents[5] / ".tools" / "astra" / "camera-route.local")
-    if route.exists():
-        return "http://127.0.0.1:18765/" + route.read_text().strip().strip("/")
+    for p in SKILL.parents:
+        for route in (p / "astra" / "camera-route.local", p / ".tools" / "astra" / "camera-route.local"):
+            if route.exists():
+                return "http://127.0.0.1:18765/" + route.read_text().strip().strip("/")
+    for fallback in (Path(r"D:\nano项目\octos-service\astra\camera-route.local"), Path(r"D:\nano机器人\.tools\astra\camera-route.local")):
+        if fallback.exists():
+            return "http://127.0.0.1:18765/" + fallback.read_text().strip().strip("/")
     return None
 
 

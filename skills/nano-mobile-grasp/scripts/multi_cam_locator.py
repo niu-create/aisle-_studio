@@ -51,10 +51,13 @@ def cam_preview_base():
     if b:
         return b.rstrip("/")
     # Windows layout keeps the route next to bridge.py (octos-service/astra); the Linux layout used .tools/astra.
-    for route in (SKILL.parents[5] / "astra" / "camera-route.local",
-                  SKILL.parents[5] / ".tools" / "astra" / "camera-route.local"):
-        if route.exists():
-            return "http://127.0.0.1:18765/" + route.read_text().strip().strip("/")
+    for p in SKILL.parents:
+        for route in (p / "astra" / "camera-route.local", p / ".tools" / "astra" / "camera-route.local"):
+            if route.exists():
+                return "http://127.0.0.1:18765/" + route.read_text().strip().strip("/")
+    for fallback in (Path(r"D:\nano项目\octos-service\astra\camera-route.local"), Path(r"D:\nano机器人\.tools\astra\camera-route.local")):
+        if fallback.exists():
+            return "http://127.0.0.1:18765/" + fallback.read_text().strip().strip("/")
     return None
 
 
@@ -121,30 +124,32 @@ def fetch_rwrist_rgbd(timeout=4, fresh=False):
             return img, jpg, depth_m, intr, cal
         except Exception:
             pass
-        # Fallback for RGB-only wrist camera (e.g. JoyandAI JYU2C-2083 on /frame/14)
-        try:
-            prev_seq = None
-            if fresh:
-                r0 = op.open(f"{cb}/frame/14", timeout=timeout)
-                prev_seq = r0.headers.get("X-Frame")
-                r0.read()
-            jpg = b""
-            for attempt in range(8):
-                resp = op.open(f"{cb}/frame/14", timeout=timeout)
-                seq = resp.headers.get("X-Frame")
-                jpg = resp.read()
-                if not fresh or prev_seq is None or seq != prev_seq or attempt == 7:
-                    break
-                import time as _t
-                _t.sleep(0.06)
-            img_raw = Image.open(io.BytesIO(jpg)).convert("RGB")
-            img = img_raw.resize((640, 480), Image.Resampling.BILINEAR) if img_raw.size != (640, 480) else img_raw
-            depth_m = np.zeros((480, 640), dtype=np.float32)
-            intr = {"fx": 480.0, "fy": 480.0, "cx": 320.0, "cy": 240.0, "w": 640, "h": 480}
-            cal = {"rgb_only": True, "serial": "JYU2C-2083-2609080", "k": [480.0, 480.0, 320.0, 240.0]}
-            return img, jpg, depth_m, intr, cal
-        except Exception:
-            pass
+        # Fallback for RGB-only wrist camera (e.g. JoyandAI JYU2C-2083 on /frame/14), with 1 transient retry
+        import time as _t
+        for _rgb_try in range(2):
+            try:
+                prev_seq = None
+                if fresh:
+                    r0 = op.open(f"{cb}/frame/14", timeout=timeout)
+                    prev_seq = r0.headers.get("X-Frame")
+                    r0.read()
+                jpg = b""
+                for attempt in range(8):
+                    resp = op.open(f"{cb}/frame/14", timeout=timeout)
+                    seq = resp.headers.get("X-Frame")
+                    jpg = resp.read()
+                    if not fresh or prev_seq is None or seq != prev_seq or attempt == 7:
+                        break
+                    _t.sleep(0.06)
+                img_raw = Image.open(io.BytesIO(jpg)).convert("RGB")
+                img = img_raw.resize((640, 480), Image.Resampling.BILINEAR) if img_raw.size != (640, 480) else img_raw
+                depth_m = np.zeros((480, 640), dtype=np.float32)
+                intr = {"fx": 480.0, "fy": 480.0, "cx": 320.0, "cy": 240.0, "w": 640, "h": 480}
+                cal = {"rgb_only": True, "serial": "JYU2C-2083-2609080", "k": [480.0, 480.0, 320.0, 240.0]}
+                return img, jpg, depth_m, intr, cal
+            except Exception:
+                if _rgb_try == 0:
+                    _t.sleep(0.18)
 
     import socket
     from urllib.parse import urlparse

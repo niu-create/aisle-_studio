@@ -183,7 +183,7 @@ WHEEL_IDS = (7, 8, 9)
 ANGLES = {{7: 300.0, 8: 180.0, 9: 60.0}}
 LIN_SCALE = 13350.0
 ANG_SCALE = 1660.0
-ARM_CAPS = [700, 600, 450, 500, 500, 350]
+ARM_CAPS = [700, 620, 520, 500, 500, 350]
 IDS = [1, 2, 3, 4, 5]
 
 def retry(fn, *a):
@@ -249,8 +249,8 @@ def read_pos6(b_arm):
 def arm_enable_6(b_arm):
     pos0 = read_pos6(b_arm)
     for idx, (i, c) in enumerate(zip(IDS, ARM_CAPS[:5])):
-        retry(b_arm.w1, i, sts.ACC, 8)
-        retry(b_arm.w2, i, sts.GOAL_SPEED, 240)
+        retry(b_arm.w1, i, sts.ACC, 6)
+        retry(b_arm.w2, i, sts.GOAL_SPEED, 230)
         retry(b_arm.w2, i, sts.TORQUE_LIMIT, c)
         if retry(b_arm.r1, i, sts.TORQUE_ENABLE) != 1:
             retry(b_arm.w2, i, sts.GOAL_POS, pos0[idx])
@@ -281,8 +281,8 @@ def move_wait(bus, wps, step_div=11, dt=0.038, tol=24, vel_tol=3, max_wait=4.5, 
             continue
         base_ld = [sts.signed(retry(bus.r2, i, sts.PRESENT_LOAD), 10) for i in (2, 3, 4)] if contact_guard else None
         for idx, i in enumerate(IDS):
-            spd_i = max(48, min(310, int(round(base_spd * deltas[idx] / max(max_d, 1)))))
-            retry(bus.w1, i, sts.ACC, 8)
+            spd_i = max(42, min(310, int(round(base_spd * deltas[idx] / max(max_d, 1)))))
+            retry(bus.w1, i, sts.ACC, 6)
             retry(bus.w2, i, sts.GOAL_SPEED, spd_i)
         for i, v in zip(IDS, wp):
             retry(bus.w2, i, sts.GOAL_POS, int(v))
@@ -915,6 +915,14 @@ try:
 finally:
     try: stop_wheels(b_base)
     except Exception: pass
+    try:
+        if not os.path.exists("/tmp/dora_stop"):
+            cur_a_fin = [retry(b_arm.r2, i, sts.PRESENT_POS) for i in range(1, 6)]
+            if max(abs(a - b) for a, b in zip(cur_a_fin, {OBS_A!r})) > 40:
+                arm_enable_6(b_arm)
+                move_wait(b_arm, safe_lift_wps(cur_a_fin, {OBS_A!r}), step_div=10, dt=0.040, tol=28, vel_tol=3)
+    except Exception:
+        pass
     for sid in (10, 11):
         try: b_base.w1(sid, 40, 0)
         except Exception: pass
@@ -2529,14 +2537,13 @@ def grasp_trash_and_carry(sess, gim_pan, gim_tilt, arm_a_pos5, arm_b_pos5, prefe
     z_pinch_ref = max(-0.246, target_z + 0.008)
     is_rgb_wrist = (det.get("source") in ("rwrist_rgb_ray", "lwrist_rgb_ray"))
     if is_rgb_wrist:
-        # Single-fluid-arc descent from OBS_A -> yaw_pose -> start_hover -> wp_mid -> z_low (2.5 cm above floor grasp Z)
+        # Smooth 2-waypoint arc (OBS_A -> yaw_pose -> wp_low) avoids mid-air speed-switching jerks!
         z_low = max(target_z + 0.025, -0.222)
-        wp_mid, _ = solve_arm_xyz_goal(arm_side, start_hover, [target_xy[0], target_xy[1], 0.5 * (hover_z + z_low)])
-        wp_low, _ = solve_arm_xyz_goal(arm_side, wp_mid, [target_xy[0], target_xy[1], z_low])
+        wp_low, _ = solve_arm_xyz_goal(arm_side, start_hover, [target_xy[0], target_xy[1], z_low])
         cur_pos = sess.call({
             "op": "move_wait", "arm": arm_side,
-            "wps": [yaw_pose, start_hover, wp_mid, wp_low],
-            "cruise_speed": 225, "tol": 16, "vel_tol": 2,
+            "wps": [yaw_pose, wp_low],
+            "cruise_speed": 215, "tol": 16, "vel_tol": 2,
         })["pos"][:5]
         u_ref = 376.0 if kind == "white_paper" else 366.0
         v_ref = 236.0
