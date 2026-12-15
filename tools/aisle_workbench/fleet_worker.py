@@ -3,7 +3,6 @@
 import argparse
 import base64
 from contextlib import ExitStack, closing, contextmanager
-import fcntl
 import hashlib
 from importlib.metadata import version
 import json
@@ -355,6 +354,9 @@ def submit(root, request):
 
 
 def supervise(root, ident, token):
+    # Windows clients also import the submission helpers in this module.
+    import fcntl
+
     process = None
     with transaction(root) as db:
         row = db.execute(

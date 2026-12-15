@@ -33,6 +33,18 @@ impl Panel {
 fn fixed_grasp_summary(result: &serde_json::Value, lang: dorobot_studio_core::i18n::Language) -> String {
     if matches!(result["kind"].as_str(), Some("nano-room-mobile-pick" | "nano-room-stationary-pick")) {
         if let Some(err) = result["error"].as_str() { return err.to_owned(); }
+        if result["task_mode"] == "dual_transfer" {
+            let zh = lang == dorobot_studio_core::i18n::Language::Chinese;
+            let overlap = result["dual_hold_s"].as_f64().unwrap_or_default();
+            let contacts = result["unexpected_contacts"].as_array().map_or(0, Vec::len);
+            let goal = match (zh, result["placement"] == "stack") {
+                (true,true) => "叠放", (true,false) => "并排",
+                (false,true) => "Stack", _ => "Side by side",
+            };
+            return if zh {
+                format!("双臂仿真 · 左白右黑 · {goal} · 同时持物 {overlap:.2} 秒 · 意外接触 {contacts} 类")
+            } else { format!("Left white / right black · {goal} · joint hold {overlap:.2}s · unexpected contacts {contacts}") };
+        }
         if result["task_mode"] == "stack_transfer" {
             let mm = result["stack_offset_m"].as_f64().unwrap_or_default() * 1000.;
             let sec = result["stack_stable_s"].as_f64().unwrap_or_default();
@@ -662,6 +674,7 @@ script_mod! {
         normal_run := View{width:Fill height:Fill flow:Down spacing:10
                     grasp_bar := Bar{
                         grasp_video := mod.widgets.ux.ToolButton{width:Fit height:32 min_height:32 text:"Grasp 3D · All"}
+                        dual_demo := mod.widgets.ux.ToolButton{width:Fit height:32 min_height:32 text:"Dual arms + Skill"}
                         pair_demo := mod.widgets.ux.ToolButton{width:Fit height:32 min_height:32 text:"White → black"}
                     }
         empty_run := Card{visible:false width:Fill height:Fit spacing:10 padding:18
@@ -1649,6 +1662,7 @@ impl PluginPanel for Panel {
             (ids!(cancel_job), Action::Worker(WorkerAction::Cancel)),
             (ids!(fetch_job), Action::Worker(WorkerAction::Fetch)),
             (ids!(entrance_demo), Action::EntranceDemo),
+            (ids!(dual_demo), Action::DualTransfer),
             (ids!(pair_demo), Action::PairDemo),
             (ids!(grasp_video), Action::CycleGraspVideo),
             (ids!(grasp_mode), Action::ToggleMobileGrasp),

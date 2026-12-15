@@ -80,7 +80,7 @@ def add_replay_meshes(folder, base, assets, mesh_data):
             g.set("rgba", "0 0 0 0")
 
 
-def recipe(folder, scene=None, arm="right", *, replay_visuals=False, configure_world=None):
+def recipe(folder, scene=None, arm="right", *, replay_visuals=False, configure_world=None, dual=False):
     pick, place, edge = (
         (scene.pick, scene.place, scene.edge) if scene else (PICK, PLACE, EDGE)
     )
@@ -109,7 +109,7 @@ def recipe(folder, scene=None, arm="right", *, replay_visuals=False, configure_w
         parked_left[name] = (float(limits[name].get("lower")) + float(limits[name].get("upper"))) / 2
     for body in base.iter("body"):
         joint = body.find("joint")
-        if joint is None or joint.get("name").startswith("right_"):
+        if joint is None or joint.get("name").startswith(("right_", "left_") if dual else "right_"):
             continue
         angle = parked_left.get(joint.get("name"), 0.)
         rot = Rotation.from_quat(np.roll(np.fromstring(body.get("quat","1 0 0 0"),sep=" "),-1))
@@ -136,13 +136,19 @@ def recipe(folder, scene=None, arm="right", *, replay_visuals=False, configure_w
         body1=f"{arm}_shoulder",
         body2=f"{arm}_upper_arm",
     )
+    if dual:
+        ET.SubElement(xml.find("contact"), "exclude", body1="left_shoulder", body2="left_upper_arm")
+        left = base.find(".//body[@name='left_wrist_housing']")
+        ET.SubElement(left, "site", name="left_tcp", pos=vector(tcp_offset("left")), size=".001", rgba="0 0 0 0")
+        ET.SubElement(left, "camera", name="left_wrist_top", pos=vector(np.array(tcp_offset("left")) + [0,0,.063]),
+                      quat="1 0 0 0", fovy="67")
     motors = ET.SubElement(xml, "actuator")
     for joint in base.iter("joint"):
         name = joint.get("name")
         limit = limits[name]
         # The physically parked left elbow and roll have narrow mechanical stops.
         # Resolve their contact at the 2 ms physics step without widening the limits.
-        if arm == "left" and float(limit.get("upper")) - float(limit.get("lower")) < 0.01:
+        if name.startswith("left_") and float(limit.get("upper")) - float(limit.get("lower")) < 0.01:
             joint.set("solreflimit", ".006 1")
         joint.set("range", limit.get("lower") + " " + limit.get("upper"))
         ET.SubElement(
@@ -150,7 +156,7 @@ def recipe(folder, scene=None, arm="right", *, replay_visuals=False, configure_w
             "position",
             joint=name,
             name=name,
-            kp="35" if name != joint_names(arm)[-1] else "12",
+            kp="35" if not name.endswith("_j6_gripper") else "12",
             kv="0.5",
             ctrllimited="true",
             ctrlrange=joint.get("range"),

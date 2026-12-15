@@ -214,7 +214,8 @@ impl Panel {
             self.root.widget(cx, ids!(live_off_hint)).set_visible(cx, false);
             self.root.widget(cx, ids!(camera)).set_visible(cx, true);
         }
-        let scene_mode = is_nano && w.mobile_grasp.is_some();
+        let dual_task = is_nano && !w.busy() && w.dual_task_bound();
+        let scene_mode = dual_task || (is_nano && w.mobile_grasp.is_some());
         let needs_controller = !scene_mode && !w.workers_open && w.prepared.is_none() && !w.busy() && w.progress.is_null();
         self.root.widget(cx, ids!(row)).set_visible(cx, !needs_controller);
         self.root.widget(cx, ids!(empty_run)).set_visible(cx, needs_controller);
@@ -341,9 +342,12 @@ impl Panel {
             (true,_) => "抓取 3D · 每次", (false,"next") => "Grasp 3D · Next only",
             (false,"off") => "Grasp · Data only", _ => "Grasp 3D · All",
         });
+        let dual = self.root.button(cx, ids!(dual_demo));
+        dual.set_enabled(cx, is_nano && !w.busy());
+        dual.set_text(cx, if zh { "双臂搬运 + Skill" } else { "Dual arms + Skill" });
         let pair = self.root.button(cx, ids!(pair_demo));
         pair.set_enabled(cx, is_nano && !w.busy());
-        pair.set_text(cx, if zh { "白→黑搬运" } else { "White → black" });
+        pair.set_text(cx, if zh { "右臂 · 白→黑" } else { "White → black" });
 
         // Controller traces are separate from grasp recordings.
         self.root.button(cx, ids!(run_record_video)).set_text(
@@ -468,7 +472,10 @@ impl Panel {
                 "Measured joint response"
             },
         );
-        let text = if w.running_room_navigation() {
+        let text = if w.running_room_navigation() && w.progress["arm"] == "dual" {
+            if zh { "双臂仿真 · 左臂抓白块并持稳，右臂取黑块。依次放下，验证通过后生成双臂 Skill。".into() }
+            else { "Simulating dual-arm transfer. Exporting a Skill after both placements pass.".into() }
+        } else if w.running_room_navigation() {
             if zh {
                 "正在仿真导航、停靠和右臂抓取。\n完成后自动打开「证据」，从起点回放整机运动和腕部画面。".into()
             } else {
@@ -476,6 +483,9 @@ impl Panel {
             }
         } else if !w.busy() && matches!(w.evidence["kind"].as_str(), Some("nano-room-mobile-pick" | "nano-room-stationary-pick" | "nano-right-fixed-transfer" | "nano-right-scene-transfer" | "nano-right-scene-probe" | "nano-left-scene-transfer")) {
             fixed_grasp_summary(&w.evidence, lang)
+        } else if dual_task {
+            if zh { "双臂搬运 · 左白右黑 · 有放置台时叠放，无放置台时并排。".into() }
+            else { "Left white, right black. Stack with a platform, otherwise place side by side.".into() }
         } else if scene_mode && !w.busy() {
             if w.mobile_grasp == Some(true) { "移动夹取 · 从场景起点导航至选定物块，再从上方夹起。".into() } else { "原地夹取 · 在场景起点执行右臂任务。".into() }
         } else if transfer {
@@ -590,6 +600,8 @@ impl Panel {
         self.root.button(cx, ids!(start_run)).set_text(
             cx,
             match (is_nano, w.mobile_grasp, zh) {
+                (_, _, true) if dual_task => "运行双臂搬运并生成 Skill",
+                (_, _, false) if dual_task => "Run dual arms + Skill",
                 (true, Some(true), true) => "按当前场景导航抓取",
                 (true, Some(true), false) => "Navigate and pick",
                 (true, Some(false), true) => "按当前场景原地抓取",

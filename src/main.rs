@@ -57,7 +57,7 @@ app_main!(App, font_assets: [INTER_FONT_ASSET], configure: |_cx: &mut Cx| {
 fn native_action_tier(op: &str) -> SafetyTier {
     match op {
         "highlight_joint" | "diagnose_evidence" => SafetyTier::ReadOnly,
-        "prepare_task" | "start_simulation" | "repair_and_rerun" | "run_aisle_loop" => {
+        "prepare_task" | "start_simulation" | "run_dual_transfer" | "repair_and_rerun" | "run_aisle_loop" => {
             SafetyTier::ComputeJob
         }
         "hardware_preflight" => SafetyTier::RequiresHumanApproval,
@@ -530,6 +530,8 @@ struct App {
     #[rust]
     chat_model: ChatModel,
     #[rust]
+    agent_conversation: dorobot_agent_bridge::transports::Conversation,
+    #[rust]
     pending_task_ready_notify: Option<(Option<std::path::PathBuf>, String)>,
 }
 
@@ -637,7 +639,7 @@ impl App {
             "aisle_run.run_record_video",
             "aisle_run.run_record_fps",
             "aisle_task.grasp_mode", "aisle_run.grasp_mode", "aisle_run.fixed_right_grasp", "aisle_run.scene_right_grasp",
-            "aisle_run.entrance_demo", "aisle_run.grasp_video", "aisle_run.pair_demo",
+            "aisle_run.entrance_demo", "aisle_run.grasp_video", "aisle_run.pair_demo", "aisle_run.dual_demo",
             "aisle_run.sneak_btn",
             "aisle_task.binding_status",
             "aisle_task.detail",
@@ -1138,9 +1140,41 @@ impl App {
         }
     }
 
-    fn persist_agent_session(&self) {
-        let Some(bus) = &self.control_bus else {
+    fn start_new_agent_chat(&mut self, cx: &mut Cx) {
+        if self.agent_turn_in_flight() || self.pending_approval.is_some() || !self.pending_native_actions.is_empty() {
             return;
+        }
+        // Keep the old conversation locally before replacing the active transcript.
+        if self.agent_feed.iter().any(|item| matches!(item, AgentFeedItem::User { .. })) {
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_nanos();
+            if let Err(err) = self.save_agent_chat(format!("studio-{stamp}")) {
+                self.agent_feed.push(AgentFeedItem::Tool {
+                    name: "Studio Agent".into(), detail: format!("无法保存旧会话，已保留当前对话。{err}"), warn: true,
+                });
+                return;
+            }
+        }
+        self.agent_rx = None;
+        self.turn_live = None;
+        self.agent_streaming_active = false;
+        self.turn_dispatched_actions.clear();
+        self.agent_conversation = Default::default();
+        self.chat_model = ChatModel::default();
+        self.agent_feed.clear();
+        self.seed_initial_agent_feed();
+        self.persist_agent_session();
+        self.ui.text_input(cx, ids!(agent_pane.chat_input)).set_text(cx, "");
+        self.focus_agent_input = true;
+    }
+
+    fn persist_agent_session(&self) {
+        let _ = self.save_agent_chat("studio-default".into());
+    }
+
+    fn save_agent_chat(&self, session_id: String) -> std::io::Result<()> {
+        let Some(bus) = &self.control_bus else {
+            return Err(std::io::Error::other("Studio not initialized"));
         };
         let summary = self
             .agent_feed
@@ -1155,13 +1189,13 @@ impl App {
         let mut chat = self.chat_model.clone();
         chat.items = chat_from_feed(&self.agent_feed);
         let rec = AgentSessionRecord {
-            session_id: "studio-default".into(),
+            session_id,
             runtime: self.agent_profile.runtime,
             model: self.agent_profile.model_or_profile.clone(),
             rolling_summary: summary,
             chat,
         };
-        let _ = bus.save_session_transcript(&rec);
+        bus.save_session_transcript(&rec).map(|_| ())
     }
 
     /// Writes the conversation when it has changed since the last write and no answer is still
@@ -2584,6 +2618,12 @@ impl App {
         self.agent_feed.push(AgentFeedItem::User { text: prompt.clone() });
         let lower = prompt.to_lowercase();
 
+        if matches!(lower.trim(), "运行双臂搬运" | "运行双臂仿真" | "运行双臂搬运仿真" | "run dual-arm simulation") {
+            self.pending_native_actions.push(serde_json::json!({"op":"run_dual_transfer"}));
+            self.execute_native_agent_actions(_cx);
+            self.persist_agent_session();
+            return;
+        }
         // Offline local fallbacks ONLY when no coding agent is connected.
         // When a local coding agent (Codex / Claude Code / Octos) IS connected, route every
         // prompt through the real live native stdio bridge so the agent reasons and emits AISLE_ACTIONs.
@@ -2797,6 +2837,7 @@ impl App {
                1) If the scene is missing objects or surfaces needed for the task, add them at their STARTING positions using add_object.\n\
                2) Emit bind_task to save & bind the task to the active scene (target_objects, target_surfaces, and criteria are all optional), AND emit prepare_task to synthesize the robot controller so the UI reports 'Ready to run'.\n\
                3) Only emit start_simulation if the user explicitly asked to run/start the simulation now; otherwise stop after prepare_task.\n\
+             - For an explicit request to run the Nano dual-arm block simulation (双臂搬运), emit only run_dual_transfer. It uses the bound room, left picks white and waits, right picks black, release left then right, automatically export a simulation Skill on success. A 放置台 selects stacking, otherwise side-by-side. No hardware. For definition only, bind_task with 双臂搬运 in the instruction without running.\n\
              - Use move_object ONLY when the user explicitly asks to edit/reposition props or obstacles in the scene layout.\n\
              - Tasks and Scenes both support full CRUD (create, edit/save revision, select, delete) with unique names.\n\
              Action directives (emit on their own lines using exact JSON syntax):\n\
@@ -2813,6 +2854,7 @@ impl App {
              AISLE_ACTION: {{\"op\":\"remove_object\",\"target\":\"Object name\"}}\n\
              AISLE_ACTION: {{\"op\":\"clear_scene\"}}\n\
              AISLE_ACTION: {{\"op\":\"set_environment\",\"gravity_z\":-9.81,\"friction\":0.75,\"fixture\":\"standard\"}}\n\
+             AISLE_ACTION: {{\"op\":\"run_dual_transfer\"}}\n\
              AISLE_ACTION: {{\"op\":\"start_simulation\"}}\n\
              AISLE_ACTION: {{\"op\":\"repair_and_rerun\"}}\n\
              AISLE_ACTION: {{\"op\":\"highlight_joint\",\"joint\":\"left_j2_pitch\"}}\n\
@@ -2821,6 +2863,19 @@ impl App {
              User request: {prompt}"
         );
 
+        let previous = self.chat_model.codex_thread.take();
+        let mut resume = None;
+        if runtime == RuntimeKind::Codex {
+            resume = previous.filter(|t| t.policy == profile.policy && t.cwd == cwd && t.model == model)
+                .map(|t| t.id).filter(|id| !id.is_empty());
+            self.chat_model.codex_thread = Some(dorobot_agent_bridge::types::CodexThread {
+                id: resume.clone().unwrap_or_default(), cwd: cwd.clone(), policy: profile.policy, model: model.clone(),
+            });
+        }
+        if resume.is_none() {
+            self.agent_conversation = Default::default();
+        }
+        let conversation = self.agent_conversation.clone();
         let (tx, rx) = mpsc::channel::<BridgeEvent>();
         self.agent_rx = Some(rx);
         let stop = dorobot_agent_bridge::TurnStop::default();
@@ -2836,7 +2891,7 @@ impl App {
         std::thread::Builder::new()
             .name("aisle-native-agent-turn".into())
             .spawn(move || {
-                match dorobot_agent_bridge::run_native_turn_stoppable(
+                match conversation.run_turn(
                     &profile,
                     &full_prompt,
                     &cwd,
@@ -2844,6 +2899,7 @@ impl App {
                     &tx,
                     || SignalToUI::set_ui_signal(),
                     &stop,
+                    resume.as_deref(),
                 ) {
                     // Stopped by its owner, who has said so in the conversation already.
                     Err(AgentError::Cancelled { .. }) => {}
@@ -3075,7 +3131,27 @@ impl App {
                     self.trigger_hardware_approval();
                     return;
                 }
+                "run_dual_transfer" => {
+                    self.navigate("aisle_run");
+                    self.backend.dispatch(Intent::Aisle(AisleAction::DualTransfer));
+                    let active = self.backend.aisle().is_some_and(|w| w.running_room_navigation());
+                    self.agent_feed.push(AgentFeedItem::Tool {
+                        name: "run_dual_transfer()".into(),
+                        detail: if active {
+                            "双臂仿真已启动，左臂抓白块，右臂抓黑块。通过后在「证据」打开双臂 Skill 目录。".into()
+                        } else {
+                            self.backend.aisle().and_then(|w| w.error.clone()).unwrap_or_else(|| "请先选择 Nano 并绑定双块房间任务。".into())
+                        },
+                        warn: !active,
+                    });
+                    return;
+                }
                 "start_simulation" => {
+                    if self.backend.aisle().is_some_and(|w| w.dual_task_bound()) {
+                        self.navigate("aisle_run");
+                        self.backend.dispatch(Intent::Aisle(AisleAction::DualTransfer));
+                        return;
+                    }
                     self.persist_nexus_environment();
                     self.update_bound_status();
                     let controller_ready = self.backend.aisle().is_some_and(|w| {
@@ -3418,10 +3494,25 @@ impl App {
                 }
             }
         }
+        let mut disconnected = false;
         if let Some(rx) = &self.agent_rx {
-            while let Ok(ev) = rx.try_recv() {
+            loop {
+                let ev = match rx.try_recv() {
+                    Ok(ev) => ev,
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                };
                 changed = true;
                 match ev {
+                    BridgeEvent::SessionReady { runtime: RuntimeKind::Codex, session_id: Some(id), .. } => {
+                        if let Some(thread) = &mut self.chat_model.codex_thread {
+                            thread.id = id;
+                            self.persist_agent_session();
+                        }
+                    }
                     BridgeEvent::AssistantDelta { text, .. } => {
                         if self.agent_streaming_active {
                             if let Some(AgentFeedItem::Assistant { text: cur, .. }) =
@@ -3559,6 +3650,13 @@ impl App {
                     _ => {}
                 }
             }
+        }
+        // A failed request may close its channel without a TurnCompleted event.
+        if disconnected {
+            self.agent_rx = None;
+            self.agent_streaming_active = false;
+            self.turn_live = None;
+            changed = true;
         }
         if let (Some(started), Some(pending)) = (self.approval_started, self.pending_approval.as_mut()) {
             let elapsed = started.elapsed().as_secs();
@@ -3782,6 +3880,7 @@ impl App {
                 &policy_text,
                 [q1.as_str(), q2.as_str()],
                 &self.agent_feed,
+                !self.agent_turn_in_flight() && self.pending_approval.is_none() && self.pending_native_actions.is_empty(),
             );
         }
 
@@ -4080,7 +4179,7 @@ impl App {
                 self.ui.label(cx, ids!(aisle_run.ready_robot)).set_text(cx, &robot_line);
                 self.ui.label(cx, ids!(aisle_run.ready_scene)).set_text(cx, &scene_line);
                 self.ui.label(cx, ids!(aisle_run.ready_task)).set_text(cx, &task_line);
-                if w.prepared.is_some() && !controller_matches {
+                if w.prepared.is_some() && !controller_matches && !w.dual_task_bound() {
                     frame::set_button_enabled(cx, &self.ui.widget(cx, ids!(aisle_run.start_run)), false);
                 }
             }
@@ -4191,7 +4290,7 @@ impl App {
                         "aisle_task.detail",
                         "aisle_run.start_run",
                         "aisle_task.grasp_mode", "aisle_run.grasp_mode", "aisle_run.fixed_right_grasp", "aisle_run.scene_right_grasp",
-                        "aisle_run.entrance_demo", "aisle_run.grasp_video", "aisle_run.pair_demo",
+                        "aisle_run.entrance_demo", "aisle_run.grasp_video", "aisle_run.pair_demo", "aisle_run.dual_demo",
                         "aisle_run.stop_run",
                         "aisle_run.open_evidence",
                         "aisle_run.experiment_mode",
@@ -4683,6 +4782,22 @@ impl App {
                         "aisle_evidence.choose_skill_data",
                         "aisle_evidence.open_skill",
                         "aisle_evidence.skill_note",
+                        "aisle_octos.conn_badge",
+                        "aisle_octos.btn_provider",
+                        "aisle_octos.q_demo",
+                        "aisle_octos.q_dual",
+                        "aisle_octos.q_bin",
+                        "aisle_octos.btn_mode",
+                        "aisle_octos.btn_chat_mode",
+                        "aisle_octos.btn_live_mode",
+                        "aisle_octos.q_live_bin",
+                        "aisle_octos.hardware_row",
+                        "aisle_octos.btn_hardware",
+                        "aisle_octos.chat_input",
+                        "aisle_octos.btn_send",
+                        "aisle_octos.turn_status",
+                        "aisle_octos.btn_new_session",
+                        "aisle_octos.session_label",
                         "aisle_evidence.replay",
                         "aisle_evidence.trial_mode",
                         "aisle_evidence.evaluation_mode",
@@ -4724,6 +4839,7 @@ impl App {
                         "agent_pane.qchip_2",
                         "agent_pane.chat_input",
                         "agent_pane.btn_send",
+                        "agent_pane.btn_new_session",
                         "agent_onboarding_slot",
                         "agent_onboarding",
                         "agent_onboarding.ob_status_pill.chip_text",
@@ -4952,6 +5068,9 @@ impl MatchEvent for App {
                     self.setup_profile_mut().connected = true;
                     if self.agent_profile.runtime != shown.runtime {
                         self.stop_agent_turn("the safety policy or the agent changed");
+                        self.agent_conversation = Default::default();
+                        self.chat_model.codex_thread = None;
+                        self.persist_agent_session();
                         if self.agent_profile.policy == AgentPolicy::FullAccess {
                             // Full access was saved for the other agent. For this one it has to
                             // be chosen and saved again: Connect never puts it in force.
@@ -5013,6 +5132,9 @@ impl MatchEvent for App {
                 self.setup_profile_mut().connected = false;
                 self.agent_profile.connected = false;
                 self.stop_agent_turn("the agent was disconnected");
+                self.agent_conversation = Default::default();
+                self.chat_model.codex_thread = None;
+                self.persist_agent_session();
                 self.store_agent_profile();
                 self.sync(cx);
                 return;
@@ -5036,6 +5158,9 @@ impl MatchEvent for App {
                     // A turn keeps the sandbox it was started with, so it does not outlive the
                     // policy (or the agent) it was started under.
                     self.stop_agent_turn("the safety policy or the agent changed");
+                    self.agent_conversation = Default::default();
+                    self.chat_model.codex_thread = None;
+                    self.persist_agent_session();
                 }
                 self.store_agent_profile();
                 // In force at once, for the in-app agent and for tool clients alike.
@@ -5063,6 +5188,11 @@ impl MatchEvent for App {
         match self.ui.agent_pane(cx, ids!(agent_pane)).action(actions) {
             AgentPaneAction::Send(prompt) | AgentPaneAction::QuickPrompt(prompt) => {
                 self.submit_agent_prompt(cx, prompt);
+                self.sync(cx);
+                return;
+            }
+            AgentPaneAction::NewSession => {
+                self.start_new_agent_chat(cx);
                 self.sync(cx);
                 return;
             }

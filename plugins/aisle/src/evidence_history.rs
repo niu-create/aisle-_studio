@@ -46,6 +46,11 @@ fn task_name(
     // These two recipes override the bound task. Varying the pick coordinates
     // creates a new scene ID per sample, but does not create a new task.
     match r["task_mode"].as_str() {
+        Some("dual_transfer") => {
+            return if r["placement"] == "stack" {
+                tr("双臂叠放 · 左白右黑", "Dual arms · stack")
+            } else { tr("双臂并排 · 左白右黑", "Dual arms · side by side") }
+        }
         Some("pair_transfer") => {
             return tr(
                 "双块搬运 · 白块和黑块并排放置",

@@ -120,12 +120,16 @@ impl Panel {
             let zh = language() == Language::Chinese;
             let generate = self.root.button(cx, ids!(generate_skill));
             generate.set_enabled(cx, !w.busy());
-            generate.set_text(cx, if zh { "生成 Skill" } else { "Generate Skill" });
+            let dual = w.evidence["task_mode"] == "dual_transfer";
+            generate.set_text(cx, match (dual, zh) {
+                (true, true) => "生成双臂 Skill", (true, false) => "Dual-arm Skill",
+                (false, true) => "生成 Skill", _ => "Generate Skill",
+            });
             let mode = w.evidence["task_mode"].as_str();
             let pair = matches!(mode, Some("pair_transfer" | "stack_transfer"));
             let choose = self.root.button(cx, ids!(choose_skill_data));
-            self.root.widget(cx, ids!(choose_skill_data)).set_visible(cx, !pair || w.selected.as_ref()
-                .is_some_and(|p| p.join("pair-reference-runs.json").is_file()));
+            self.root.widget(cx, ids!(choose_skill_data)).set_visible(cx, !dual && (!pair || w.selected.as_ref()
+                .is_some_and(|p| p.join("pair-reference-runs.json").is_file())));
             choose.set_enabled(cx, !w.busy());
             choose.set_text(cx, match (zh, pair) {
                 (true, true) => "生成同批 Skill",
@@ -142,6 +146,8 @@ impl Panel {
             } else if let Some((_, count, skipped)) = &w.skill_package {
                 if zh { format!("已生成 ZIP · {count} 条示范 · 排除 {skipped} 条") }
                 else { format!("ZIP ready · {count} examples · {skipped} excluded") }
+            } else if dual {
+                w.evidence["skill_error"].as_str().unwrap_or(if zh { "双臂仿真 · 左白右黑" } else { "Dual-arm simulation" }).into()
             } else if mode == Some("stack_transfer") {
                 if zh { "本次叠放 · 白块上台，黑块叠在白块上 · 不含视频".into() }
                 else { "This run · stack black on white on the platform · no video".into() }

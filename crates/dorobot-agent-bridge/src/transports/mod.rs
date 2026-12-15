@@ -236,6 +236,30 @@ pub fn start_provider_login(kind: RuntimeKind, cwd: &Path) -> Result<String, Age
     }
 }
 
+/// One Studio conversation owns an idle app-server between turns. The worker
+/// takes it out while streaming so a cancelled or failed turn drops its child.
+#[derive(Clone, Default)]
+pub struct Conversation(Arc<std::sync::Mutex<Option<LiveCodex>>>);
+
+struct LiveCodex {
+    thread: crate::types::CodexThread,
+    session: codex::CodexAppServerSession,
+}
+
+impl Conversation {
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_turn(
+        &self, profile: &LocalAgentProfile, prompt: &str, cwd: &Path, turn_id: &str,
+        tx: &mpsc::Sender<BridgeEvent>, on_signal: impl Fn(), stop: &TurnStop,
+        resume: Option<&str>,
+    ) -> Result<String, AgentError> {
+        let bin = which_binary(profile.runtime.default_binary()).ok_or_else(|| {
+            AgentError::ProcessFailed(format!("{} CLI not found on PATH", profile.runtime.default_binary()))
+        })?;
+        run_turn_in_session(bin, profile, prompt, cwd, turn_id, tx, on_signal, stop, self, resume)
+    }
+}
+
 /// Executes one live turn over the connected native stdio bridge (`codex app-server`,
 /// `claude -p --output-format stream-json`, or `octos serve --stdio`) WITHOUT MCP,
 /// streaming `BridgeEvent`s to `tx` and returning the accumulated assistant reply text.
@@ -272,13 +296,7 @@ pub fn run_native_turn_stoppable<F>(
 where
     F: Fn(),
 {
-    let bin = which_binary(profile.runtime.default_binary()).ok_or_else(|| {
-        AgentError::ProcessFailed(format!(
-            "`{}` CLI not found on PATH",
-            profile.runtime.default_binary()
-        ))
-    })?;
-    run_native_turn_with_binary(bin, profile, prompt, cwd, turn_id, tx, on_signal, stop)
+    Conversation::default().run_turn(profile, prompt, cwd, turn_id, tx, on_signal, stop, None)
 }
 
 /// [`run_native_turn`] with the runtime executable given by the caller (the CLI found on PATH
@@ -297,6 +315,15 @@ pub fn run_native_turn_with_binary<F>(
 where
     F: Fn(),
 {
+    run_turn_in_session(bin, profile, prompt, cwd, turn_id, tx, on_signal, stop, &Conversation::default(), None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_turn_in_session(
+    bin: PathBuf, profile: &LocalAgentProfile, prompt: &str, cwd: &Path, turn_id: &str,
+    tx: &mpsc::Sender<BridgeEvent>, on_signal: impl Fn(), stop: &TurnStop,
+    conversation: &Conversation, resume: Option<&str>,
+) -> Result<String, AgentError> {
     let model = (!profile.model_or_profile.trim().is_empty())
         .then(|| profile.model_or_profile.clone());
 
@@ -311,9 +338,35 @@ where
                 model.clone(),
                 sandbox,
             );
-            let mut session = codex::CodexAppServerSession::spawn(&cfg, None)?;
-            session.initialize()?;
-            let thread_id = session.thread_start(cwd, sandbox)?;
+            let mut slot = conversation.0.lock().unwrap_or_else(|e| e.into_inner());
+            if stop.is_stopped() {
+                return Err(AgentError::Cancelled { outcome_unknown: false });
+            }
+            let mut thread = crate::types::CodexThread {
+                id: resume.unwrap_or_default().to_owned(),
+                cwd: cwd.to_path_buf(),
+                policy: profile.policy,
+                model: profile.model_or_profile.clone(),
+            };
+            let mut session = match slot.take().filter(|live| live.thread == thread)
+                .and_then(|mut live| live.session.is_running().then_some(live)) {
+                Some(live) => live.session,
+                _ => {
+                    let mut server = codex::CodexAppServerSession::spawn(&cfg, None)?;
+                    server.initialize()?;
+                    if thread.id.is_empty() {
+                        thread.id = server.thread_start(cwd, sandbox)?;
+                    } else {
+                        // Never repeat a prompt or silently fork a chat if resume fails.
+                        server.resume_thread(&thread.id, cwd, sandbox)?;
+                    }
+                    server
+                }
+            };
+            let thread_id = thread.id.clone();
+            if stop.is_stopped() {
+                return Err(AgentError::Cancelled { outcome_unknown: false });
+            }
             forward_turn_event(
                 tx,
                 BridgeEvent::SessionReady {
@@ -336,30 +389,30 @@ where
             let mut final_msg: Option<String> = None;
             // An unsandboxed turn may sit in one long command (a build, a test run) without output.
             let idle = Duration::from_secs(if sandbox.accepts_runtime_approvals() { 900 } else { 90 });
-            let ended = (|| {
-                while let Some(ev) = next_turn_event(stop, idle, |slice| {
-                    // A stopped turn gets no further request accepted, whatever the policy.
-                    session.next_event(slice, |_method, _params| {
-                        sandbox.accepts_runtime_approvals() && !stop.is_stopped()
-                    })
-                })? {
-                    let done = matches!(ev, BridgeEvent::TurnCompleted { .. });
-                    match &ev {
-                        BridgeEvent::AssistantDelta { text, .. } => reply.push_str(text),
-                        BridgeEvent::AssistantMessage { text, .. } => {
-                            final_msg = Some(text.clone());
-                        }
-                        _ => {}
+            let mut completed = false;
+            while let Some(ev) = next_turn_event(stop, idle, |slice| {
+                // A stopped turn gets no further request accepted, whatever the policy.
+                session.next_event(slice, |_method, _params| {
+                    sandbox.accepts_runtime_approvals() && !stop.is_stopped()
+                })
+            })? {
+                let done = matches!(ev, BridgeEvent::TurnCompleted { .. });
+                match &ev {
+                    BridgeEvent::AssistantDelta { text, .. } => reply.push_str(text),
+                    BridgeEvent::AssistantMessage { text, .. } => {
+                        final_msg = Some(text.clone());
                     }
-                    forward_turn_event(tx, ev, &on_signal)?;
-                    if done {
-                        break;
-                    }
+                    _ => {}
                 }
-                Ok(())
-            })();
-            session.interrupt_and_kill();
-            ended?;
+                forward_turn_event(tx, ev, &on_signal)?;
+                if done {
+                    completed = true;
+                    break;
+                }
+            }
+            if completed && !stop.is_stopped() {
+                *slot = Some(LiveCodex { thread, session });
+            }
             Ok(final_msg.unwrap_or(reply))
         }
         RuntimeKind::ClaudeCode => {

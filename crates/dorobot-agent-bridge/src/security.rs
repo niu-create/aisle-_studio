@@ -106,6 +106,12 @@ pub fn sanitized_env(creds: Option<&BridgeCredentials>) -> Vec<(String, String)>
 
 /// Apply allowlisted environment to a `std::process::Command`.
 pub fn apply_sanitized_env(cmd: &mut Command, creds: Option<&BridgeCredentials>) {
+    // Native agent processes communicate over pipes. Never allocate a console for a chat.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
     cmd.env_clear();
     for (k, v) in sanitized_env(creds) {
         cmd.env(k, v);

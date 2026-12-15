@@ -441,7 +441,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     args.job.mkdir(parents=True, exist_ok=True)
     try:
-        if read(args.trial/"result.json").get("task_mode") in ("pair_transfer", "stack_transfer"):
+        if read(args.trial/"result.json").get("task_mode") in ("pair_transfer", "stack_transfer", "dual_transfer"):
             from export_pair import export_pair
             receipt = export_pair(args.trial, args.out, include_refs=not args.current)
         elif args.dialog:

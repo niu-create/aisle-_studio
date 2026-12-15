@@ -167,6 +167,11 @@ impl CodexAppServerSession {
 
         let mut child = ProcessGroupChild::spawn(cmd)
             .map_err(|e| AgentError::ProcessFailed(format!("spawn codex app-server: {e}")))?;
+        if let Some(mut errors) = child.inner_mut().stderr.take() {
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut errors, &mut std::io::sink());
+            });
+        }
         let stdin = child
             .inner_mut()
             .stdin
@@ -246,6 +251,23 @@ impl CodexAppServerSession {
             .or_else(|| res.get("url"))
             .and_then(Value::as_str)
             .map(str::to_owned))
+    }
+
+    pub fn is_running(&mut self) -> bool {
+        matches!(self.child.inner_mut().try_wait(), Ok(None))
+    }
+
+    pub fn resume_thread(&mut self, id: &str, cwd: &Path, sandbox: CodexSandbox) -> Result<(), AgentError> {
+        let result = self.rpc_call("thread/resume", json!({
+            "threadId": id,
+            "cwd": cwd.to_string_lossy(),
+            "sandbox": sandbox.thread_start_str(),
+            "approvalPolicy": sandbox.approval_policy()
+        }))?;
+        if result["thread"]["id"].as_str().or_else(|| result["threadId"].as_str()) != Some(id) {
+            return Err(AgentError::Protocol("Codex resumed a different conversation".into()));
+        }
+        Ok(())
     }
 
     pub fn thread_start(&mut self, cwd: &Path, sandbox: CodexSandbox) -> Result<String, AgentError> {

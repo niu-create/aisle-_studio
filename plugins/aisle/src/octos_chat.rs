@@ -44,19 +44,52 @@ pub enum OctosChatAction {
     #[default]
     None,
     Send(String),
+    Simulate(String),
+    TestHardware,
+    Mode(StudioMode),
+    PrepareBin,
     NewSession,
     Reconnect,
     RefreshSkills,
+    SwitchProvider,
     EmergencyStop,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StudioMode {
+    #[default]
+    Chat,
+    Simulate,
+    Hardware,
+}
+
+impl StudioMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Chat => "自由对话",
+            Self::Simulate => "仿真模式",
+            Self::Hardware => "实机模式",
+        }
+    }
+
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Chat => "--chat",
+            Self::Simulate => "--simulate",
+            Self::Hardware => "--plan-hardware",
+        }
+    }
+}
+
 enum WorkerCmd {
-    SendPrompt(String),
+    SendPrompt(String, StudioMode),
+    TestHardware,
     NewSession,
     Reconnect,
 }
 
 enum WorkerEvt {
+    PlanReady,
     Connection {
         online: bool,
         session_id: String,
@@ -516,7 +549,12 @@ fn spawn_octos_worker() -> (mpsc::Sender<WorkerCmd>, mpsc::Receiver<WorkerEvt>) 
             }
 
             loop {
-                while let Ok(cmd) = cmd_rx.try_recv() {
+                loop {
+                    let cmd = match cmd_rx.try_recv() {
+                        Ok(c) => c,
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => return,
+                    };
                     match cmd {
                         WorkerCmd::Reconnect => {
                             ws = None;
@@ -576,7 +614,8 @@ fn spawn_octos_worker() -> (mpsc::Sender<WorkerCmd>, mpsc::Receiver<WorkerEvt>) 
                             });
                             SignalToUI::set_ui_signal();
                         }
-                        WorkerCmd::SendPrompt(text) => {
+                        WorkerCmd::TestHardware => continue,
+                        WorkerCmd::SendPrompt(text, _) => {
                             if ws.is_none() {
                                 match connect_and_open(&session_id, &mut autostart_attempted) {
                                     Ok(s) => {
@@ -784,7 +823,7 @@ script_mod! {
     let OctosChatInput = TextInput{
         width: Fill height: 38 is_multiline: false
         padding: Inset{left: 12 right: 12 top: 8 bottom: 8}
-        empty_text: "输入自然语言调用 Octos 实机 Skill（例如：自动导航过去夹取黑色方块 / 确认无人，可以移动夹取 / 急停）"
+        empty_text: "输入问题或任务，例如「先把白纸团放进盒子，再放黑块」"
         draw_text +: {
             text_style: mod.widgets.ux.FONT_REGULAR{font_size: 12.5}
         }
@@ -834,7 +873,8 @@ script_mod! {
                     }
                 }
             }
-            btn_new_session := mod.widgets.ux.ToolButton{height: 32 min_height: 32 text: "新建对话"}
+            btn_provider := mod.widgets.ux.ToolButton{height: 32 min_height: 32 text: "切换模型"}
+            btn_new_session := mod.widgets.ux.ToolButton{height: 32 min_height: 32 text: "新会话"}
             btn_refresh_skills := mod.widgets.ux.ToolButton{height: 32 min_height: 32 text: "刷新技能库"}
             btn_reconnect := mod.widgets.ux.ToolButton{height: 32 min_height: 32 text: "重连 Octos"}
             btn_estop := mod.widgets.ux.StopButton{height: 32 min_height: 32 padding: Inset{left: 14 right: 14} text: "■ 全局急停"}
@@ -850,7 +890,7 @@ script_mod! {
                 skills_card := OctosCard{
                     width: Fill height: Fit
                     skills_title := Label{
-                        width: Fill text: "已挂载 Octos 实机 Skills (Profile: nano)"
+                        width: Fill text: "Octos 技能库 · nano"
                         draw_text +: {
                             light: instance(0.0)
                             text_style: mod.widgets.ux.FONT_BOLD{font_size: 12.0}
@@ -875,6 +915,13 @@ script_mod! {
                     }
                 }
 
+                demo_card := OctosCard{
+                    width: Fill height: Fit
+                    q_bin := QuickActionBtn{text: "右臂入盒 · 测试 Skill"}
+                    q_live_bin := QuickActionBtn{text: "右臂入盒 · 查看实机计划"}
+                    q_demo := QuickActionBtn{text: "右臂叠放示例"}
+                    q_dual := QuickActionBtn{text: "双臂叠放示例"}
+                }
                 quick_card := OctosCard{
                     width: Fill height: Fit spacing: 6
                     quick_title := Label{
@@ -899,7 +946,10 @@ script_mod! {
                 width: Fill height: Fill spacing: 8 padding: 12.0
 
                 session_bar := View{
-                    width: Fill height: 24 flow: Right align: Align{y: 0.5} spacing: 8
+                    width: Fill height: 30 flow: Right align: Align{y: 0.5} spacing: 8
+                    btn_chat_mode := mod.widgets.ux.ToolButton{height: 28 min_height: 28 text: "自由对话"}
+                    btn_mode := mod.widgets.ux.ToolButton{height: 28 min_height: 28 text: "仿真模式"}
+                    btn_live_mode := mod.widgets.ux.ToolButton{height: 28 min_height: 28 text: "实机模式"}
                     session_label := Label{
                         width: Fill max_lines: 1 text_overflow: Ellipsis
                         text: "Octos Skill 对话控制台 · 实时对接 127.0.0.1:50080"
@@ -1060,6 +1110,18 @@ script_mod! {
                     }
                 }
 
+                hardware_row := View{
+                    visible: false width: Fill height: Fit flow: Right spacing: 10 align: Align{y: 0.5}
+                    btn_hardware := mod.widgets.ux.PrimaryButton{height: 34 min_height: 34 text: "实机预检与确认"}
+                    hardware_note := Label{
+                        width: Fill text: "右臂原地抓放 · 确认现场后才会运动。"
+                        draw_text +: {
+                            light: instance(0.0)
+                            text_style: mod.widgets.ux.FONT_REGULAR{font_size: 10.5}
+                            get_color: fn() { return mix(#xCAD1DB, #x454E5B, self.light) }
+                        }
+                    }
+                }
                 thinking_strip := View{
                     visible: false width: Fill height: Fit
                     padding: Inset{left: 8 right: 8 top: 2 bottom: 2}
@@ -1105,6 +1167,9 @@ impl Widget for OctosSkillPane {
         let uid = self.widget_uid();
         let actions = cx.capture_actions(|cx| self.view.handle_event(cx, event, scope));
 
+        if self.view.button(cx, ids!(btn_provider)).clicked(&actions) {
+            cx.widget_action(uid, OctosChatAction::SwitchProvider);
+        }
         if self.view.button(cx, ids!(btn_new_session)).clicked(&actions) {
             cx.widget_action(uid, OctosChatAction::NewSession);
         }
@@ -1118,6 +1183,20 @@ impl Widget for OctosSkillPane {
             cx.widget_action(uid, OctosChatAction::EmergencyStop);
         }
 
+        for (id, action) in [
+            (ids!(btn_chat_mode), OctosChatAction::Mode(StudioMode::Chat)),
+            (ids!(btn_mode), OctosChatAction::Mode(StudioMode::Simulate)),
+            (ids!(btn_live_mode), OctosChatAction::Mode(StudioMode::Hardware)),
+            (ids!(q_live_bin), OctosChatAction::PrepareBin),
+            (ids!(q_bin), OctosChatAction::Simulate("运行右臂入盒仿真".into())),
+            (ids!(q_demo), OctosChatAction::Simulate("运行右臂叠放示例".into())),
+            (ids!(q_dual), OctosChatAction::Simulate("运行双臂叠放示例".into())),
+            (ids!(btn_hardware), OctosChatAction::TestHardware),
+        ] {
+            if self.view.button(cx, id).clicked(&actions) {
+                cx.widget_action(uid, action);
+            }
+        }
         let quick_map: &[(&[LiveId], &str)] = &[
             (ids!(q_check), "检查机器人连接"),
             (ids!(q_nav_grasp), "自动导航过去夹取黑色方块"),
@@ -1161,6 +1240,7 @@ impl Widget for OctosSkillPane {
                 &mut self.view,
                 &[
                     (ids!(top_bar), frame::Themed::Bg),
+                    (ids!(btn_provider), frame::Themed::Both),
                     (ids!(btn_new_session), frame::Themed::Both),
                     (ids!(btn_refresh_skills), frame::Themed::Both),
                     (ids!(btn_reconnect), frame::Themed::Both),
@@ -1169,6 +1249,16 @@ impl Widget for OctosSkillPane {
                     (ids!(skills_title), frame::Themed::Text),
                     (ids!(skills_body), frame::Themed::Text),
                     (ids!(skills_dir_label), frame::Themed::Text),
+                    (ids!(demo_card), frame::Themed::Bg),
+                    (ids!(q_bin), frame::Themed::Both),
+                    (ids!(btn_mode), frame::Themed::Both),
+                    (ids!(btn_chat_mode), frame::Themed::Both),
+                    (ids!(btn_live_mode), frame::Themed::Both),
+                    (ids!(q_live_bin), frame::Themed::Both),
+                    (ids!(btn_hardware), frame::Themed::Both),
+                    (ids!(hardware_note), frame::Themed::Text),
+                    (ids!(q_demo), frame::Themed::Both),
+                    (ids!(q_dual), frame::Themed::Both),
                     (ids!(quick_card), frame::Themed::Bg),
                     (ids!(quick_title), frame::Themed::Text),
                     (ids!(q_check), frame::Themed::Both),
@@ -1247,7 +1337,124 @@ impl Widget for OctosSkillPane {
     }
 }
 
+const STUDIO_HELP: &str = "你好！可以直接提问。\n提示：选择「仿真模式」测试技能，或选「实机模式」准备抓放任务。";
+
+fn studio_model() -> Option<String> {
+    let data = dorobot_studio_core::runtime::user_data();
+    let profile: Value = serde_json::from_slice(&fs::read(data.join("agent_profile.json")).ok()?).ok()?;
+    (profile["runtime"] == "codex" && profile["connected"] == true).then(|| {
+        profile["model_or_profile"].as_str().filter(|v| !v.is_empty()).unwrap_or("Codex").to_owned()
+    })
+}
+
+fn studio_request(text: &str, previous: &Value, history: &[Value], mode: &str) -> Result<Value, String> {
+    use dorobot_studio_core::{api::aisle::python_command, runtime};
+    use std::process::Stdio;
+    let dir = find_octos_skills_dir().unwrap_or_default();
+    let root = runtime::root();
+    let mut cmd = python_command(&root).map_err(|e| e.to_string())?;
+    cmd.arg("-B").arg(root.join("tools/aisle_workbench/studio_skill_chat.py"))
+        .arg(runtime::user_data()).arg(dir).arg(mode).env("PYTHONIOENCODING", "utf-8")
+        .env("OPENBLAS_NUM_THREADS", "1")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let sent = serde_json::to_writer(child.stdin.take().ok_or("输入管道不可用")?,
+        &json!({"text":text,"previous":previous,"history":history}));
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    sent.map_err(|e| e.to_string())?;
+    let result: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|_| "技能助手未响应，请检查 Python 环境和技能文件")?;
+    if let Some(e) = result["error"].as_str() { return Err(e.to_string()); }
+    Ok(result)
+}
+
+fn spawn_studio_worker() -> (mpsc::Sender<WorkerCmd>, mpsc::Receiver<WorkerEvt>) {
+    let (tx, rx) = mpsc::channel();
+    let (out, events) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut previous = Value::Null;
+        let mut pending = None;
+        let mut history: Vec<Value> = Vec::new();
+        for command in rx {
+            match command {
+                WorkerCmd::NewSession => {
+                    previous = Value::Null;
+                    history.clear();
+                    pending = None;
+                }
+                WorkerCmd::Reconnect => {}
+                WorkerCmd::TestHardware => {
+                    // Only an explicit UI action consumes a pending hardware plan, never a simulation.
+                    let result = pending.take().ok_or_else(|| "请在实机模式重新下达任务。".to_string())
+                        .and_then(|trial| studio_request("", &trial, &[], "--hardware"));
+                    if let Ok(v) = &result {
+                        let _ = out.send(WorkerEvt::AssistantPersisted {
+                            segment_id: make_uuid_v4(now_millis() as u64),
+                            text: v["text"].as_str().unwrap_or("实机结果未知，请现场核对。").into(),
+                        });
+                    }
+                    previous = Value::Null;
+                    if let Ok(v) = &result {
+                        history.push(json!({"user":"预检与确认", "assistant":v["text"]}));
+                        if history.len() > 4 { history.remove(0); }
+                    }
+                    let outcome = match result.as_ref().ok().and_then(|v| v["status"].as_str()) {
+                        Some("hardware_passed") => "实机完成",
+                        Some("hardware_unknown") => "请现场核对",
+                        _ => "实机测试未完成",
+                    };
+                    let _ = out.send(WorkerEvt::TurnFinished { outcome: outcome.into(), error: result.err() });
+                    SignalToUI::set_ui_signal();
+                }
+                WorkerCmd::SendPrompt(text, mode) => {
+                    pending = None;
+                    let result = studio_request(&text, &previous, &history, mode.argument());
+                    if let Ok(v) = &result {
+                        if v["request"].is_object() {
+                            previous = json!({"request":v["request"], "tool":v["tool"], "status":v["status"]});
+                        }
+                        if mode == StudioMode::Hardware && v["status"] == "hardware_plan"
+                            && v["tool"] == "nano_right_bin" && v["request"].is_object() {
+                            pending = Some(previous.take());
+                            let _ = out.send(WorkerEvt::PlanReady);
+                        }
+                        history.push(json!({
+                            "user":text.chars().take(500).collect::<String>(),
+                            "assistant":v["text"].as_str().unwrap_or_default().chars().take(240).collect::<String>()
+                        }));
+                        if history.len() > 4 { history.remove(0); }
+                        let _ = out.send(WorkerEvt::AssistantPersisted {
+                            segment_id: make_uuid_v4(now_millis() as u64),
+                            text: v["text"].as_str().unwrap_or("未返回结果").into(),
+                        });
+                    }
+                    let outcome = match result.as_ref().ok().and_then(|v| v["status"].as_str()) {
+                        Some("hardware_plan") => "待预检 · 未执行",
+                        Some("simulation_reference") => "已匹配仿真示范",
+                        Some("simulation_passed") => "仿真通过",
+                        Some("simulation_failed") => "仿真未通过",
+                        Some("outside_test_region") => "超出范围",
+                        _ if result.is_err() => "Studio GPT",
+                        _ => "就绪",
+                    };
+                    let _ = out.send(WorkerEvt::TurnFinished { outcome: outcome.into(), error: result.err() });
+                    SignalToUI::set_ui_signal();
+                }
+            }
+        }
+    });
+    (tx, events)
+}
+
 pub struct OctosSkillPanel {
+    studio: bool,
+    mode: StudioMode,
+    plan_ready: bool,
     root: WidgetRef,
     cmd_tx: mpsc::Sender<WorkerCmd>,
     evt_rx: mpsc::Receiver<WorkerEvt>,
@@ -1267,22 +1474,20 @@ impl OctosSkillPanel {
     pub fn new(vm: &mut ScriptVm) -> Self {
         let value = script_eval!(vm, { use mod.widgets.* AisleOctos{} });
         let root = WidgetRef::script_from_value(vm, value);
-        let (cmd_tx, evt_rx) = spawn_octos_worker();
         let (skills_dir, skills) = load_installed_skills();
-        let welcome = concat!(
-            "已接入本地 Octos 实机技能派发中心（Profile: nano）。\n\n",
-            "您可以直接在下方输入自然语言或点击左侧快捷指令调用已封装好的实机 Skill：\n",
-            "• 移动寻物与抓取：“自动导航过去夹取黑色方块” → 现场确认后回复 “确认无人，可以移动夹取”\n",
-            "• 原地右臂抓取：“夹取地上的黑色方块”（头部云台未见目标时会自动上下左右微步寻物）\n",
-            "• 左臂关阀 / 紧急停止：“关闭阀门” 或点击右上角 “■ 全局急停”"
-        );
+        let studio = studio_model().is_some();
+        let (cmd_tx, evt_rx) = if studio { spawn_studio_worker() } else { spawn_octos_worker() };
+        let welcome = if studio { STUDIO_HELP } else { "使用 Octos 的 nano 模型配置。请先确认技能和设备状态。" };
         Self {
+            studio,
+            mode: StudioMode::Chat,
+            plan_ready: false,
             root,
             cmd_tx,
             evt_rx,
             rows: vec![OctosChatRow::Assistant {
                 segment_id: "welcome".into(),
-                speaker: "Octos · Nano Skill Agent".into(),
+                speaker: if studio { "Studio GPT" } else { "Octos · Nano" }.into(),
                 text: welcome.into(),
             }],
             online: false,
@@ -1297,17 +1502,36 @@ impl OctosSkillPanel {
         }
     }
 
+    fn set_mode(&mut self, mode: StudioMode) {
+        self.mode = mode;
+        self.plan_ready = false;
+        self.progress_note = "就绪".into();
+        // Context and pending requests must never cross execution modes.
+        let _ = self.cmd_tx.send(WorkerCmd::NewSession);
+        self.rows.push(OctosChatRow::Assistant {
+            segment_id: format!("mode-{}", now_millis()),
+            speaker: mode.label().into(),
+            text: match mode {
+                StudioMode::Chat => "可以直接提问。这里不会执行任务。",
+                StudioMode::Simulate => "点「右臂入盒 · 测试 Skill」或描述任务。仿真不会连接真机。",
+                StudioMode::Hardware => "可以直接说「用右臂把白纸团放进盒子，再放黑块」。\n提示：先预览任务，现场确认后才执行。"
+            }.into(),
+        });
+        self.dirty = true;
+    }
+
     fn send_user_prompt(&mut self, text: String) {
         let trimmed = text.trim().to_owned();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || (self.busy && self.studio) {
             return;
         }
+        self.plan_ready = false;
         self.rows.push(OctosChatRow::User {
             text: trimmed.clone(),
         });
         self.busy = true;
-        self.progress_note = "已发送指令，等待 Octos 响应…".into();
-        let _ = self.cmd_tx.send(WorkerCmd::SendPrompt(trimmed));
+        self.progress_note = if self.studio { "正在处理…" } else { "已发送指令，等待 Octos 响应…" }.into();
+        let _ = self.cmd_tx.send(WorkerCmd::SendPrompt(trimmed, self.mode));
         self.dirty = true;
     }
 
@@ -1316,6 +1540,7 @@ impl OctosSkillPanel {
         while let Ok(evt) = self.evt_rx.try_recv() {
             changed = true;
             match evt {
+                WorkerEvt::PlanReady => self.plan_ready = true,
                 WorkerEvt::Connection {
                     online,
                     session_id,
@@ -1377,7 +1602,7 @@ impl OctosSkillPanel {
                     } else {
                         self.rows.push(OctosChatRow::Assistant {
                             segment_id,
-                            speaker: "Octos · Nano Skill Agent".into(),
+                            speaker: if self.studio { "Studio GPT" } else { "Octos · Nano Skill Agent" }.into(),
                             text: clean,
                         });
                     }
@@ -1393,7 +1618,7 @@ impl OctosSkillPanel {
                     } else {
                         self.rows.push(OctosChatRow::Assistant {
                             segment_id,
-                            speaker: "Octos · Nano Skill Agent".into(),
+                            speaker: if self.studio { "Studio GPT" } else { "Octos · Nano Skill Agent" }.into(),
                             text: clean,
                         });
                     }
@@ -1408,7 +1633,7 @@ impl OctosSkillPanel {
                             text: format!("⚠ {err}"),
                         });
                     } else {
-                        self.progress_note = "就绪".into();
+                        self.progress_note = if self.studio {outcome} else {"就绪".into()};
                     }
                 }
             }
@@ -1450,10 +1675,45 @@ impl PluginPanel for OctosSkillPanel {
         self.last_lang_rev = lang_rev;
 
         let light = frame::light_mode();
-        let online_f = if self.online { 1.0 } else { 0.0 };
+        let model = self.studio.then(studio_model).flatten();
+        self.root.button(cx, ids!(btn_send)).set_enabled(cx, !(self.studio && self.busy));
+        self.root.button(cx, ids!(btn_provider)).set_text(cx, if self.studio {"切换到 Octos 模型"} else {"切换到 Studio GPT"});
+        self.root.button(cx, ids!(btn_provider)).set_enabled(cx, !self.busy);
+        self.root.button(cx, ids!(btn_new_session)).set_enabled(cx, !self.busy);
+        for id in [ids!(quick_card),ids!(btn_reconnect),ids!(btn_estop)] {
+            self.root.widget(cx, id).set_visible(cx, !self.studio);
+        }
+        self.root.widget(cx, ids!(demo_card)).set_visible(cx, self.studio);
+        for (id, mode) in [
+            (ids!(btn_chat_mode), StudioMode::Chat),
+            (ids!(btn_mode), StudioMode::Simulate),
+            (ids!(btn_live_mode), StudioMode::Hardware),
+        ] {
+            self.root.widget(cx, id).set_visible(cx, self.studio);
+            let label = if self.mode == mode { format!("● {}", mode.label()) } else { mode.label().into() };
+            self.root.button(cx, id).set_text(cx, &label);
+            self.root.button(cx, id).set_enabled(cx, !self.busy);
+        }
+        let live = self.studio && self.mode == StudioMode::Hardware;
+        self.root.widget(cx, ids!(q_live_bin)).set_visible(cx, live);
+        self.root.button(cx, ids!(q_live_bin)).set_enabled(cx, live && !self.busy);
+        self.root.widget(cx, ids!(q_bin)).set_visible(cx, self.studio && !live);
+        self.root.button(cx, ids!(q_bin)).set_enabled(cx, !live && !self.busy);
+        let can_test = live && self.plan_ready && !self.busy;
+        self.root.widget(cx, ids!(hardware_row)).set_visible(cx, can_test);
+        self.root.button(cx, ids!(btn_hardware)).set_enabled(cx, can_test);
+        for (id, name) in [(ids!(q_demo), "nano-stack-transfer"), (ids!(q_dual), "nano-dual-transfer")] {
+            let installed = self.skills.iter().any(|s| s.id == name);
+            self.root.widget(cx, id).set_visible(cx, self.studio && !live && installed);
+            self.root.button(cx, id).set_enabled(cx, !self.busy && installed);
+        }
+        let connected = if self.studio { model.is_some() } else { self.online };
+        let online_f = if connected { 1.0 } else { 0.0 };
         let busy_f = if self.busy { 1.0 } else { 0.0 };
 
-        let badge_txt = if self.online {
+        let badge_txt = if self.studio {
+            format!("Studio GPT · {} · {}", model.as_deref().unwrap_or("请登录 Codex"), self.mode.label())
+        } else if self.online {
             format!("● {}", self.conn_note)
         } else {
             format!("○ Octos 未就绪 · {}", self.conn_note)
@@ -1464,7 +1724,8 @@ impl PluginPanel for OctosSkillPanel {
 
         self.root
             .label(cx, ids!(session_label))
-            .set_text(cx, &format!("会话 ID: {}  ·  实机控制与仿真回传闭环", self.session_id));
+            .set_text(cx, &if self.studio { if live { "右臂 · 原地入盒" } else { "Octos 技能" }.into() }
+                          else { format!("Octos · 会话 ID: {}", self.session_id) });
 
         let mut t_stat = self.root.widget(cx, ids!(turn_status));
         script_apply_eval!(cx, t_stat, {draw_text +: {light: #(light), busy: #(busy_f)}});
@@ -1476,7 +1737,9 @@ impl PluginPanel for OctosSkillPanel {
             .widget(cx, ids!(thinking_strip))
             .set_visible(cx, self.busy);
         if self.busy {
-            let think_txt = if self.progress_note == "就绪" || self.progress_note.is_empty() {
+            let think_txt = if self.studio {
+                self.progress_note.clone()
+            } else if self.progress_note == "就绪" || self.progress_note.is_empty() {
                 "正在思考...".to_owned()
             } else {
                 format!("正在思考...  ({})", self.progress_note)
@@ -1523,6 +1786,35 @@ impl PluginPanel for OctosSkillPanel {
         };
         match action_item.cast::<OctosChatAction>() {
             OctosChatAction::None => {}
+            OctosChatAction::TestHardware => {
+                if self.studio && self.mode == StudioMode::Hardware && self.plan_ready && !self.busy {
+                    self.plan_ready = false;
+                    self.busy = self.cmd_tx.send(WorkerCmd::TestHardware).is_ok();
+                    self.progress_note = if self.busy { "正在检查 Nano 连接，请留意确认窗口…" }
+                        else { "连接中断，请重开会话" }.into();
+                    self.dirty = true;
+                    changed = true;
+                }
+            }
+            OctosChatAction::Mode(mode) => {
+                if self.studio && !self.busy && self.mode != mode {
+                    self.set_mode(mode);
+                    changed = true;
+                }
+            }
+            OctosChatAction::PrepareBin => {
+                if self.studio && self.mode == StudioMode::Hardware && !self.busy {
+                    self.send_user_prompt("准备右臂入盒任务".into());
+                    changed = true;
+                }
+            }
+            OctosChatAction::Simulate(text) => {
+                if self.studio && !self.busy && self.mode != StudioMode::Hardware {
+                    if self.mode != StudioMode::Simulate { self.set_mode(StudioMode::Simulate); }
+                    self.send_user_prompt(text);
+                    changed = true;
+                }
+            }
             OctosChatAction::Send(text) => {
                 self.send_user_prompt(text);
                 changed = true;
@@ -1531,12 +1823,33 @@ impl PluginPanel for OctosSkillPanel {
                 self.send_user_prompt("急停".into());
                 changed = true;
             }
+            OctosChatAction::SwitchProvider if !self.busy => {
+                self.plan_ready = false;
+                self.mode = StudioMode::Chat;
+                self.studio = !self.studio;
+                (self.cmd_tx, self.evt_rx) = if self.studio { spawn_studio_worker() } else { spawn_octos_worker() };
+                self.rows.clear();
+                self.online = false;
+                self.conn_note = "连接中…".into();
+                self.progress_note = "就绪".into();
+                self.rows.push(OctosChatRow::Assistant {
+                    segment_id: "provider".into(),
+                    speaker: if self.studio {"Studio GPT"} else {"Octos · Nano"}.into(),
+                    text: if self.studio {STUDIO_HELP} else {"已切换为 Octos 自有模型，使用 nano 配置。请先确认技能和设备状态。"}.into(),
+                });
+                self.dirty = true;
+                changed = true;
+            }
+            OctosChatAction::SwitchProvider => {}
+            OctosChatAction::NewSession if self.busy => {}
             OctosChatAction::NewSession => {
+                self.plan_ready = false;
+                self.mode = StudioMode::Chat;
                 self.rows.clear();
                 self.rows.push(OctosChatRow::Assistant {
                     segment_id: format!("reset-{}", now_millis()),
-                    speaker: "Octos · Nano Skill Agent".into(),
-                    text: "已开启全新的 Octos 技能对话会话（Profile: nano）。请发送任务指令或点击左侧快捷按钮。".into(),
+                    speaker: if self.studio { "Studio GPT" } else { "Octos · Nano Skill Agent" }.into(),
+                    text: if self.studio { STUDIO_HELP } else { "已开始新的 Octos 对话。" }.into(),
                 });
                 self.busy = false;
                 self.progress_note = "就绪".into();
@@ -1550,7 +1863,9 @@ impl PluginPanel for OctosSkillPanel {
                 self.dirty = true;
                 changed = true;
             }
+            OctosChatAction::RefreshSkills if self.busy => {}
             OctosChatAction::RefreshSkills => {
+                self.plan_ready = false;
                 let (dir, sk) = load_installed_skills();
                 self.skills_dir = dir;
                 self.skills = sk;

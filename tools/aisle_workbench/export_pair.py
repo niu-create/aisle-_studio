@@ -94,6 +94,14 @@ def extract(t):
     mission = load(t/'mission.json')
     rows = load(t/'observations.json')
     mode=result['task_mode']
+    if mode=='dual_transfer':
+        import sys
+        sys.path.insert(0,str(HERE/'mobile_room'))
+        try:
+            from dual_skill import extract_dual
+            return extract_dual(t,result,doc,mission,rows)
+        finally:
+            sys.path.pop(0)
     check(mode in ('pair_transfer','stack_transfer') and result['task_success'] is True
           and result['kind']=='nano-room-mobile-pick' and result['robot']=='Nano'
           and result['arm']=='right' and not result['unexpected_contacts'], 'Failed transfer')
@@ -154,7 +162,8 @@ def export_pair(trial,out,include_refs=True):
     first,signature=extract(trial)
     refs=[first]
     index=trial/'pair-reference-runs.json'
-    if include_refs and index.is_file():
+    dual=first.get('dual',False)
+    if not dual and include_refs and index.is_file():
         names=load(index)
         check(isinstance(names,list) and len(names)<=1000,'Invalid batch')
         for name in names:
@@ -169,13 +178,18 @@ def export_pair(trial,out,include_refs=True):
     stack='stack' in first
     skill_id='nano-stack-transfer' if stack else ID
     tool=STACK_TOOL if stack else TOOL
+    if dual:
+        skill_id='nano-dual-transfer'
+        tool='nano_dual_transfer'
     target=out/(skill_id+'.zip')
     check(not target.exists(),'Choose an empty export directory')
     with tempfile.TemporaryDirectory(dir=out) as td:
         root=Path(td)/skill_id
         runtime=root/'runtime'
         runtime.mkdir(parents=True)
-        shutil.copyfile(HERE/'pair_skill.py',runtime/'skill.py')
+        shutil.copyfile(HERE/('dual_skill.py' if dual else 'pair_skill.py'),runtime/'skill.py')
+        if dual:
+            shutil.copyfile(HERE/'mobile_room/dual_transfer.py',runtime/'dual_transfer.py')
         for f in ('nano_grasp_scene.py','mobile_room/full_transfer.py','mobile_room/room_transfer.py'):
             shutil.copyfile(HERE/f,runtime/Path(f).name)
         model=HERE.parents[1]/'data/adora_nano'
@@ -188,7 +202,7 @@ def export_pair(trial,out,include_refs=True):
             mission=load(root/'mission.json')
             mission['stack']=first['stack']
             save(root/'mission.json',mission)
-        shutil.copyfile(HERE/('stack_skill.md' if stack else 'pair_skill.md'),root/'SKILL.md')
+        shutil.copyfile(HERE/('dual_skill.md' if dual else 'stack_skill.md' if stack else 'pair_skill.md'),root/'SKILL.md')
         (root/'requirements.txt').write_text('mujoco==3.17.0\nnumpy==2.5.5\nscipy==1.18.1\nopencv-python-headless>=4.9\n')
         if os.name=="nt":
             (root/'main.cmd').write_bytes(b'@echo off\r\npython -I "%~dp0runtime\\skill.py" --octos\r\n')
@@ -205,6 +219,8 @@ def export_pair(trial,out,include_refs=True):
         description='Nano right arm, white then black, simulation only; room-centred XY in metres.'
         if stack:
             description='Nano right arm simulation: place white on the platform, then stack black on white. Room-centred XY in metres.'
+        if dual:
+            description='Nano simulation only. Left holds white, right picks black, release in order. Placement: '+first['placement']
         save(root/'manifest.json',dict(name=skill_id,version='1.0.0',description=description,
              sha256=hashlib.sha256(launcher.read_bytes()).hexdigest(),timeout_secs=60,requires_network=False,
              tools=[dict(name=tool,description=description,input_schema=schema)]))

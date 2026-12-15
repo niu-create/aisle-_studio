@@ -15,12 +15,14 @@ use dorobot_agent_bridge::transports::{
     probe_all_runtimes, run_native_turn_with_binary, which_binary, TurnStop,
 };
 use dorobot_agent_bridge::{
-    append_audit_record, call_host_socket, sanitized_env, ApprovalGate, ApprovalState,
+    append_audit_record, sanitized_env, ApprovalGate, ApprovalState,
     AuditRecord, AgentError, AgentOrigin, AgentPolicy, BridgeCredentials, BridgeEvent, ChatItem,
-    ChatModel, ControlSocketServer, EchoTestHandler, HostSecurityDispatcher, LocalAgentProfile,
+    ChatModel, EchoTestHandler, HostSecurityDispatcher, LocalAgentProfile,
     RuntimeKind, SafetyTier, SocketRequestKind, TurnOutcome, ENV_AGENT_CAPABILITY, ENV_CONTROL_SOCK,
     ENV_FENCE_GEN, ENV_SESSION_ID,
 };
+#[cfg(unix)]
+use dorobot_agent_bridge::{call_host_socket, ControlSocketServer};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -570,6 +572,24 @@ fn approval_gate_defaults_to_deny_on_deadline_and_withdrawal() {
     let id2 = gate.request("evidence.qualification_decision", json!({}), Duration::from_secs(600));
     gate.withdraw_all();
     assert_eq!(gate.check(&id2, Instant::now()), Some(false));
+}
+
+#[test]
+fn chat_model_restores_its_thread_and_loads_old_transcripts_without_one() {
+    let mut chat: ChatModel = serde_json::from_value(json!({
+        "items": [], "active_turn_id": null
+    })).unwrap();
+    assert!(chat.codex_thread.is_none());
+    chat.codex_thread = Some(dorobot_agent_bridge::types::CodexThread {
+        id: "demo-thread".into(), cwd: PathBuf::from("demo"),
+        policy: AgentPolicy::PreviewFirst, model: "test".into(),
+    });
+    chat.push_user("turn-1", "remember");
+    chat.push_user("turn-2", "recall");
+    let restored: ChatModel = serde_json::from_slice(&serde_json::to_vec(&chat).unwrap()).unwrap();
+    assert_eq!(restored, chat);
+    assert_eq!(restored.codex_thread.unwrap().id, "demo-thread");
+    assert!(ChatModel::default().codex_thread.is_none());
 }
 
 #[test]

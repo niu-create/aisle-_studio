@@ -161,16 +161,18 @@ def render_pair(out,m,rows):
                 raise_clear='抬高避让',reset='准备取黑块')
     # The virtual optical centre is inside the CAD housing. Suppress only
     # its own shell for this view, retaining fingers, targets and floor.
+    external=mj.MjvOption()
+    external.geomgroup[5]=1
     wrist_options=mj.MjvOption()
     wrist_options.geomgroup[5]=0
     for i in range(m.ngeom):
-        if m.geom(i).name.startswith('visual_right_wrist'):
+        if m.geom(i).name.startswith(('visual_right_wrist','visual_left_wrist')):
             m.geom_group[i]=5
     def frame(renderer,camera):
-        if camera=='wrist_top':
+        if isinstance(camera,str) and camera.endswith('wrist_top'):
             renderer.update_scene(d,camera=camera,scene_option=wrist_options)
         else:
-            renderer.update_scene(d,camera=camera)
+            renderer.update_scene(d,camera=camera,scene_option=external)
         renderer.scene.flags[mj.mjtRndFlag.mjRND_CULL_FACE]=0
         for g in renderer.scene.geoms[:renderer.scene.ngeom]:
             if int(g.objtype)!=int(mj.mjtObj.mjOBJ_GEOM):
@@ -187,8 +189,9 @@ def render_pair(out,m,rows):
         for row in rows[::5]:
             xy=np.array(row['base_xy_m'])
             d.qpos[:2]=xy
-            d.qpos[2:8]=row['q']
-            d.qpos[8:]=np.ravel(row['objects'])
+            end=2+len(row['q'])
+            d.qpos[2:end]=row['q']
+            d.qpos[end:]=np.ravel(row['objects'])
             mj.mj_forward(m,d)
             cam=mj.MjvCamera()
             cam.azimuth=114
@@ -197,6 +200,10 @@ def render_pair(out,m,rows):
                 cam.lookat[:]=[*(xy*.72),.12]
                 cam.elevation=-36
                 cam.distance=2.12
+                if end==14 and row['phase']=='carry':
+                    cam.lookat[:]=[*xy,.18]
+                    cam.azimuth=100
+                    cam.distance=1.25
                 outer=frame(wide,cam)
                 wrist=None
             else:
@@ -207,8 +214,13 @@ def render_pair(out,m,rows):
                     cam.lookat[:]=[*(xy+[.085,-.36]),.125]
                     cam.elevation=-12
                     cam.distance=.48
+                if end==14:
+                    cam.lookat[:]=np.array(row['objects'][row['target']][:3])+[0,0,.06]
+                    cam.azimuth=108 if row['target']==0 else 72
+                    cam.distance=.93
+                    cam.elevation=-23
                 outer=frame(close,cam)
-                wrist=frame(close,'wrist_top')
+                wrist=frame(close,'left_wrist_top' if row.get('arm')=='left' else 'wrist_top')
             for _ in range(1 if drive else 2):
-                emit(outer,('白块' if row['target']==0 else '黑块')+' · '+labels[row['phase']],row['t'],wrist)
+                emit(outer,({'left':'左臂 · ','right':'右臂 · '}.get(row.get('arm'),''))+('白块' if row['target']==0 else '黑块')+' · '+labels[row['phase']],row['t'],wrist)
     return len(list((out/'camera').glob('*.jpg')))

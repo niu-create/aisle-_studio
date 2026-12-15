@@ -38,6 +38,7 @@ pub enum AgentPaneAction {
     None,
     Send(String),
     QuickPrompt(String),
+    NewSession,
     ToggleDock,
     OpenSetup,
     Close,
@@ -426,6 +427,10 @@ script_mod! {
         composer_row := View{
             width: Fill height: Fit flow: Right spacing: 6 align: Align{y: 0.5}
             padding: Inset{left: 12 right: 12 top: 6 bottom: 10}
+            btn_new_session := AgentTinyBtn{
+                height: 34 min_height: 34
+                text: "New chat" a11y_name: "New chat"
+            }
             chat_input := AgentInput{
                 empty_text: "Ask Studio Agent…"
             }
@@ -460,6 +465,9 @@ impl Widget for AgentPane {
         let uid = self.widget_uid();
         let actions = cx.capture_actions(|cx| self.view.handle_event(cx, event, scope));
 
+        if self.view.button(cx, ids!(btn_new_session)).clicked(&actions) {
+            cx.widget_action(uid, AgentPaneAction::NewSession);
+        }
         if self.view.button(cx, ids!(btn_setup)).clicked(&actions) {
             cx.widget_action(uid, AgentPaneAction::OpenSetup);
         }
@@ -531,6 +539,7 @@ impl Widget for AgentPane {
                     (ids!(qchip_2), frame::Themed::Both),
                     (ids!(chat_input), frame::Themed::Bg),
                     (ids!(btn_send), frame::Themed::Both),
+                    (ids!(btn_new_session), frame::Themed::Both),
                 ],
                 light,
             );
@@ -639,11 +648,13 @@ impl AgentPaneRef {
         policy_text: &str,
         quick_prompts: [&str; 2],
         items: &[AgentFeedItem],
+        can_reset: bool,
     ) {
         let Some(mut inner) = self.borrow_mut() else {
             return;
         };
         inner.view.set_visible(cx, true);
+        inner.view.button(cx, ids!(btn_new_session)).set_enabled(cx, can_reset);
         let dock_changed = inner.dock_bottom != dock_bottom;
         inner.dock_bottom = dock_bottom;
         let light = frame::light_mode();

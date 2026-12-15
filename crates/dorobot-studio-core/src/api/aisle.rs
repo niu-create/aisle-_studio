@@ -347,6 +347,7 @@ pub enum Action {
     ToggleMobileGrasp,
     EntranceDemo,
     PairDemo,
+    DualTransfer,
     CycleGraspVideo,
     FixedRightGrasp,
     SceneRightGrasp,
@@ -1457,6 +1458,12 @@ impl Workbench {
         self.decision = None;
         self.dataset = self.dataset_for(&path);
         self.evidence = Self::receipt(&path);
+        let dual_archive = path.join("Skill/nano-dual-transfer.zip");
+        if self.evidence["task_mode"] == "dual_transfer" && self.evidence["task_success"] == true
+            && self.evidence["skill"]["count"] == 1 && dual_archive.is_file()
+        {
+            self.skill_package = Some((dual_archive, 1, 0));
+        }
         self.room_pair_note = None;
         self.transfer_comparison = if let Some(baseline) = self.room_baseline.as_ref()
             .filter(|_| room_pair::eligible(&self.evidence)) {
@@ -1933,6 +1940,21 @@ impl Workbench {
         Ok(())
     }
 
+    pub fn dual_task_bound(&self) -> bool {
+        if self.robot != Robot::Nano { return false; }
+        let survey = crate::survey::Survey::new(self.root.join("survey"));
+        let Ok(Some((_, path))) = survey.active_task_for("Nano") else { return false };
+        let Some(doc) = fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            else { return false };
+        let text = doc["instruction"].as_str().unwrap_or_default().to_ascii_lowercase();
+        doc["parameters"]["task_mode"] == "dual_transfer" || doc["parameters"]["arm"] == "dual" ||
+            ((["双臂", "双手", "两只手", "左右臂", "dual-arm", "both arms", "dual arm"].iter().any(|s| text.contains(s))
+                || (text.contains("左臂") && text.contains("右臂"))
+                || (text.contains("左手") && text.contains("右手")))
+            && !["不用双臂", "不要双臂", "单臂", "单手", "不用右臂", "不用左臂", "不要左臂", "不要右臂"].iter().any(|s| text.contains(s))
+            && ["抓", "夹", "搬", "叠", "pick", "grasp", "transfer", "stack"].iter().any(|s| text.contains(s)))
+    }
+
     fn grasp(&mut self, use_scene: bool, arm: &str) -> io::Result<()> {
         self.start_grasp(use_scene, arm, false, false)
     }
@@ -1946,7 +1968,7 @@ impl Workbench {
         let snapshot = if entrance_demo {
             Some(include_bytes!("../../../../tools/aisle_workbench/mobile_room/entrance_demo.json").to_vec())
         } else if use_scene {
-            Some(crate::survey::Survey::new(self.root.join("survey")).right_grasp_snapshot().map_err(io::Error::other)?)
+            Some(crate::survey::Survey::new(self.root.join("survey")).grasp_snapshot(pair).map_err(io::Error::other)?)
         } else { None };
         let studio = crate::runtime::root();
         let mut cmd = python_command(&studio)?;
@@ -1961,7 +1983,7 @@ impl Workbench {
         if mobile || stationary_lift {
             cmd.arg(studio.join("tools/aisle_workbench/mobile_room/run.py"));
             if stationary_lift { cmd.arg("--stationary"); }
-            if pair { cmd.arg("--pair"); }
+            if pair { cmd.arg(if arm == "dual" { "--dual" } else { "--pair" }); }
         } else {
             cmd.arg(studio.join("tools/aisle_workbench/nano_right_transfer.py")).arg("--arm").arg(arm);
         }
@@ -1988,6 +2010,17 @@ impl Workbench {
                     doc["parameters"] = serde_json::json!({"from_entry_m":1.8,"from_left_m":2.0,"spacing_m":0.10});
                     doc["success_criteria"] = serde_json::json!(["依次夹起、搬运、松爪并落稳，两块中心偏差均小于2厘米，无意外碰撞"]);
                 }
+                if arm == "dual" {
+                    doc["parameters"]["task_mode"] = "dual_transfer".into();
+                    doc["parameters"]["arm"] = "dual".into();
+                    doc["parameters"]["placement"] = (if stack { "stack" } else { "side_by_side" }).into();
+                    let goal = if stack { "先放白块到放置台，再把黑块叠在白块上" }
+                        else { "先放白块到距门墙1.8米、距左墙2米处，再放黑块到白块往里10厘米处" };
+                    doc["instruction"] = format!("双臂仿真，左臂抓白块收回持稳，再用右臂抓黑块收回持稳，{goal}。").into();
+                    if let Some(criteria) = doc["success_criteria"].as_array_mut() {
+                        criteria.push("双臂同时持物至少0.5秒，先左后右松爪，检查全程碰撞".into());
+                    }
+                }
                 doc["record_video"] = record.into();
                 bytes = serde_json::to_vec_pretty(&doc)?;
             } else if !mobile && !stationary_lift && record { cmd.arg("--force-video"); }
@@ -2004,10 +2037,10 @@ impl Workbench {
         self.select_run(dir.clone());
         self.live = Some(dir.clone());
         self.progress = if mobile {
-            serde_json::json!({"kind":"nano-room-mobile-pick"})
+            serde_json::json!({"kind":"nano-room-mobile-pick","arm":arm})
         } else { Value::Null };
         self.job = Some(Job { runner: JobRunner::Subprocess(child), dir, op: "run", last: Instant::now() });
-        self.status = if mobile { "Running room navigation and right-arm grasp".into() } else if use_scene { format!("Running Nano {arm}-arm scene task") } else { "Running Nano right-arm fixed workcell".into() };
+        self.status = if arm == "dual" { "Simulating dual-arm transfer · left white, right black".into() } else if mobile { "Running room navigation and right-arm grasp".into() } else if use_scene { format!("Running Nano {arm}-arm scene task") } else { "Running Nano right-arm fixed workcell".into() };
         Ok(())
     }
 
@@ -2534,10 +2567,12 @@ impl Workbench {
             }
             Action::Inspect => self.launch("scene", Planner::Reference, None)
                 .map(|()| self.scene = Value::Null),
+            Action::Run if self.dual_task_bound() => self.start_grasp(true, "dual", false, true),
             Action::Run if self.robot == Robot::Nano && self.mobile_grasp.is_some() => self.grasp(true, "right"),
             Action::Run => self.launch("run", Planner::Reference, None),
             Action::ToggleMobileGrasp => { self.mobile_grasp = match self.mobile_grasp { None => Some(true), Some(true) => Some(false), Some(false) => None }; Ok(()) },
             Action::EntranceDemo => self.start_grasp(true, "right", true, false),
+            Action::DualTransfer => self.start_grasp(true, "dual", false, true),
             Action::PairDemo => self.start_grasp(true, "right", false, true),
             Action::CycleGraspVideo => {
                 self.grasp_video = match self.grasp_video {

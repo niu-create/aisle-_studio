@@ -50,11 +50,46 @@ def layout(doc):
     return boxes,start,[goal,goal+[.10,0]]
 
 
-def build(folder,boxes,goals,visual=False):
+def simulate_bin(package, steps, verbose=False):
+    """Use the installed Nano room and replace the solid platform with an open bin."""
+    if [(name, p["operation"], p["target_object"], p["max_attempts"]) for name, p in steps] != [
+            ("white_paper_ball", "full_place", "white paper ball", 1),
+            ("black_block", "full_place", "black block", 1)]:
+        raise ValueError("入盒仿真仅支持右臂先白后黑各一次。")
+    doc = json.loads((package / 'scene-task.json').read_bytes())
+    boxes, start, _ = layout(doc)
+    if len(boxes) != 9:
+        raise ValueError('需要带放置台的 Nano 房间')
+    platform = boxes.pop()
+    x, y = platform.center[:2]
+    w, d, h = platform.size
+    t = .004
+    white = boxes[0]
+    white.size = np.full(3, .045)
+    white.center[2] = FLOOR_Z + .05 + .0225
+    white.mass = .008
+    def panel(name, dx, dy, z, size):
+        boxes.append(Box(name, np.array([x+dx, y+dy, FLOOR_Z+z]),
+                         np.array(size), 0, platform.color, platform.friction))
+    panel('bin_floor', 0, 0, t/2, [w,d,t])
+    for sign in (-1, 1):
+        panel(f'bin_x{sign}', sign*(w-t)/2, 0, h/2, [t,d,h])
+        panel(f'bin_y{sign}', 0, sign*(d-t)/2, h/2, [w-2*t,t,h])
+    boxes.append(Box('paper_stand', np.array([*white.center[:2], FLOOR_Z+.025]),
+                     np.array([.12,.1,.05]), 0, boxes[2].color, boxes[2].friction))
+    goals = [np.array([x+offset, y]) for offset in (-.026,.027)]
+    return simulate(package / 'model', boxes, start, goals, verbose, bin_steps=steps)
+
+
+def build(folder,boxes,goals,visual=False,dual=False,bin_task=False):
     w,b = boxes[:2]
     scene = SimpleNamespace(pick=w.center, place=None, edge=w.size[2], size=w.size, mass=w.mass,
                             color=w.color, cube_yaw=0, friction=w.friction, fixed=boxes[2:])
     def configure(world,base):
+        if bin_task:
+            # A rigid round proxy with rolling friction for the crumpled paper.
+            world.find(".//geom[@name='cube']").attrib.update(
+                type='sphere', size='.0225', condim='6', friction='1.2 .005 .003')
         for i, axis in enumerate(('1 0 0','0 1 0')):
             ET.SubElement(base,'joint',name=f'base{i}',type='slide',axis=axis,armature='1000')
         body=ET.SubElement(world,'body',name='black',pos=vector(b.center))
@@ -64,19 +99,21 @@ def build(folder,boxes,goals,visual=False):
         for xy in goals if len(boxes)==8 else []:
             ET.SubElement(world,'site',type='box',size='.042 .042 .0002',
                           pos=vector([*xy,FLOOR_Z+.0002]),rgba='.14 .63 .48 .8')
-    m,limits=recipe(folder,scene,configure_world=configure,replay_visuals=visual)
+    m,limits=recipe(folder,scene,configure_world=configure,replay_visuals=visual,dual=dual)
     m.opt.cone=mj.mjtCone.mjCONE_ELLIPTIC
     m.opt.impratio=10
     m.opt.noslip_iterations=3
-    return m,np.array([float(limits[n].get('velocity')) for n in NAMES])
+    actuated = [m.actuator(i).name for i in range(m.nu)]
+    return m,np.array([float(limits[n].get('velocity')) for n in actuated])
 
 
 def pose(b=.34,c=1.61,tilt=0,j=-.28):
     return np.array([-1.28,b,c,np.pi/2-b-c+tilt,.29,j])
 
 
-def simulate(folder,boxes,start,goals,verbose=False):
-    m,speeds=build(folder,boxes,goals)
+def simulate(folder,boxes,start,goals,verbose=False,*,bin_steps=None):
+    bin_task = bin_steps is not None
+    m,speeds=build(folder,boxes,goals,bin_task=bin_task)
     d=mj.MjData(m)
     d.qpos[:2]=start
     d.qpos[2:8]=d.ctrl[:]=pose()
@@ -87,6 +124,9 @@ def simulate(folder,boxes,start,goals,verbose=False):
     stacking=len(boxes)==9
     platform=m.geom('platform').id if stacking else None
     heights=[float(boxes[8].size[2]),float(boxes[8].size[2]+boxes[0].size[2])] if stacking else [0.,0.]
+    if bin_task:
+        heights = [.004,.004]
+        bin_floor = m.geom('bin_floor').id
     names=[m.geom(i).name or m.body(m.geom_bodyid[i]).name for i in range(m.ngeom)]
     rows=[]
     contacts=set()
@@ -128,6 +168,12 @@ def simulate(folder,boxes,start,goals,verbose=False):
                 if g in cubes:
                     if g==cubes[k] and m.geom_bodyid[h] in fingers:
                         touching.add(int(m.geom_bodyid[h]))
+                        continue
+                    if bin_task and g==cubes[0] and names[h]=='paper_stand':
+                        if k==0: supported=True
+                        continue
+                    if bin_task and h==bin_floor:
+                        if g==cubes[k]: supported=True
                         continue
                     if stacking and g==cubes[0] and h==platform:
                         on_platform=True
@@ -172,24 +218,31 @@ def simulate(folder,boxes,start,goals,verbose=False):
         d.ctrl[:]=q
         if verbose: print(k,phase,d.qpos[:2].round(3),xyz.round(5),contacts,stat['lost_steps'],flush=True)
 
-    for k in range(2):
+    targets = (0, 1) if not bin_task else tuple({"white_paper_ball":0, "black_block":1}[name] for name, _ in bin_steps)
+    for k in targets:
         stat=dict(name=NAMES_SCENE[k],goal_xy_m=goals[k].tolist(),lift_m=0.,lost_steps=0,stable_steps=0)
         stats.append(stat)
         if k==0:
             move('entry',end=[-1.25,0])
         else:
             move('transit',end=[-.32,.11])
-            if stacking: move('reset',.75,q=pose())
+            if stacking or bin_task: move('reset',.75,q=pose())
         offset=[[.10928,-.30636],[.08816,-.32347]][k]
+        if bin_task and k==0:
+            offset=[.095,-.32347]
         move('dock',end=boxes[k].center[:2]-offset)
         move('stop',.35)
         low=pose(-.22,1.69,.035) if k==0 else pose(-.06,1.68,.02)
         close=[.36,.87][k]
+        if bin_task and k==0:
+            stat['name']='白色纸团'
+            low=pose(-.09,1.68,.035)
+            close=.55
         move('descend',.8,q=low)
         move('close',.9,q=np.r_[low[:5],close])
         move('lift',.8,q=pose(j=close))
         move('hold',.4)
-        if stacking:
+        if stacking or bin_task:
             high=pose(.66,1.61,.21)
             land=pose(.405,1.61,.0) if k==0 else pose(.57,1.61,.15)
             # Offsets of the held object's centre from the base at release.
@@ -199,24 +252,35 @@ def simulate(folder,boxes,start,goals,verbose=False):
             high=pose()
             land=pose(-.22,1.69,.035)
             offset=[[.109,-.306],[.095,-.306]][k]
+        if bin_task:
+            # Release above the rim. Measure the held object's offset before travelling.
+            offset=d.qpos[8+k*7:10+k*7].copy()-d.qpos[:2]
+            land=high
         move('carry',end=[-.30,.39] if k==0 else [-.31,.11])
         move('carry',end=goals[k]-offset)
         move('lower',.8,q=np.r_[land[:5],close])
         move('open',.9,q=land)
         move('retreat',.8,q=high)
         move('settle',2.0 if stacking and k==1 else .85)
+        if bin_task and (contacts or stat['stable_steps']<250 or stat['lost_steps'] or stat['lift_m']<=.025):
+            break
     for k,stat in enumerate(stats):
         xyz=d.qpos[8+k*7:11+k*7]
         stat.update(final_xy_m=xyz[:2].tolist(),error_m=float(np.linalg.norm(xyz[:2]-goals[k])),
                     bottom_m=float(xyz[2]-boxes[k].size[2]/2-FLOOR_Z))
-        stat['passed']=bool(stat['lift_m']>.025 and not stat['lost_steps'] and stat['stable_steps']>=250
+        if bin_task:
+            half_extent = boxes[k].size/2 if k==0 else abs(d.geom(cubes[k]).xmat.reshape(3,3)) @ (boxes[k].size/2)
+            inside = np.abs(xyz[:2]-boxes[8].center[:2])+half_extent[:2] < boxes[8].size[:2]/2-.004
+            stat['inside']=bool(inside.all() and xyz[2]+half_extent[2] < FLOOR_Z+.085
+                                and np.linalg.norm(d.qvel[8+k*6:14+k*6]) < .02)
+        stat['passed']=bool(stat.get('inside',True) and stat['lift_m']>.025 and not stat['lost_steps'] and stat['stable_steps']>=250
                             and stat['error_m']<.02 and abs(stat['bottom_m']-heights[k])<.003)
     details={}
     if stacking:
         details.update(stack_offset_m=float(np.linalg.norm(d.qpos[15:17]-d.qpos[8:10])),
                        stack_stable_s=stats[1]['stable_steps']*STEP,
                        support_chain=['放置台',WHITE,BLACK])
-    return dict(**details,task_success=not contacts and all(s['passed'] for s in stats),placements=stats,
+    return dict(**details,task_success=len(stats)==2 and not contacts and all(s['passed'] for s in stats),placements=stats,
                 unexpected_contacts=sorted(contacts),route_length_m=dist,steps=step),rows
 
 def run_pair(args, doc, save):

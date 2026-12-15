@@ -232,6 +232,10 @@ impl Survey {
     /// Freeze the most recent saved revision of the bound room. Keep object identity
     /// across renames, and reject removal instead of picking a namesake.
     pub fn right_grasp_snapshot(&self) -> Result<Vec<u8>> {
+        self.grasp_snapshot(false)
+    }
+
+    pub fn grasp_snapshot(&self, pair: bool) -> Result<Vec<u8>> {
         let (_, path) = self.active_task_for("Nano")?
             .context("请先在任务页选择方块和桌面，点击「使用此任务」 / Bind a scene task first")?;
         let bytes = fs::read(path)?;
@@ -239,7 +243,8 @@ impl Survey {
         let latest = self.scenes()?.into_iter().find(|s| s.id == task.scene.id)
             .context("任务关联的场景已删除，请重新选择场景")?;
         if latest.revision == task.scene.revision { return Ok(bytes); }
-        if let SceneGoal::General { target_objects, target_surfaces, parameters } = &mut task.goal {
+        // Pair recipes bind both targets by name after refreshing the entire room.
+        if let (false, SceneGoal::General { target_objects, target_surfaces, parameters }) = (pair, &mut task.goal) {
             let [pick] = &mut target_objects[..] else {
                 anyhow::bail!("请选择一个抓取物体")
             };

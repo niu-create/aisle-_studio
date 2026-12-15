@@ -324,11 +324,22 @@ pub enum ChatItem {
     Notice(String),
 }
 
+/// Resume only within the same workspace, model and safety policy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexThread {
+    pub id: String,
+    pub cwd: std::path::PathBuf,
+    pub policy: AgentPolicy,
+    pub model: String,
+}
+
 /// Pure state container driving the dockable Agent Chat Panel without Makepad UI coupling.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatModel {
     pub items: Vec<ChatItem>,
     pub active_turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_thread: Option<CodexThread>,
 }
 
 impl ChatModel {
