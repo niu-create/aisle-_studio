@@ -33,7 +33,14 @@ pub(super) struct Job {
 // its own document and must never queue behind that window.
 pub(super) struct MapJob {
     snapshot: Scene,
-    result: mpsc::Receiver<Result<Mapped, String>>,
+    pub(super) started: std::time::Instant,
+    pub(super) stage: PhotoMapStage,
+    events: mpsc::Receiver<MapEvent>,
+}
+
+enum MapEvent {
+    Stage(PhotoMapStage),
+    Finished(Result<Mapped, String>),
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +80,7 @@ fn place_entries(
     scene: &mut Scene,
     items: &[workcell::Entry],
     room: Option<[f64; 3]>,
+    on_placed: impl Fn(usize),
 ) -> Result<(), String> {
     let drafts = items
         .iter()
@@ -105,7 +113,7 @@ fn place_entries(
     prepared.sort_by_key(|(entry, _)| entry.fit.kind != "table");
     let mut tables: Vec<(&PhotoFit, String)> = Vec::new();
     let mut shell_id = None;
-    for (entry, mut draft) in prepared {
+    for (index, (entry, mut draft)) in prepared.into_iter().enumerate() {
         let item = &entry.fit;
         let [_, _, _, x, y, z, angle] = item.values;
         let pos = [
@@ -142,13 +150,19 @@ fn place_entries(
         if item.kind == "table" {
             tables.push((item, id));
         }
+        on_placed(index + 1);
     }
     Ok(())
 }
 
 // Publish a new scene independently of the active document. This also runs if
 // the operator switches tabs while the provider is working.
-fn save_map(store: &Survey, name: &str, output: Output) -> Result<Mapped, String> {
+fn save_map(
+    store: &Survey,
+    name: &str,
+    output: Output,
+    report: impl Fn(PhotoMapStage),
+) -> Result<Mapped, String> {
     let Output::Photo {
         items,
         room_size_mm,
@@ -159,11 +173,15 @@ fn save_map(store: &Survey, name: &str, output: Output) -> Result<Mapped, String
     if items.is_empty() {
         return Err("未识别到可建模的物体，请换一张照片或补充建图要求。".into());
     }
+    let total = items.len();
+    let building = |done| report(PhotoMapStage::Building { done, total });
+    building(0);
     let mut scene = Scene {
         name: store.unique_scene_name(name),
         ..Scene::default()
     };
-    place_entries(store, &mut scene, &items, room_size_mm)?;
+    place_entries(store, &mut scene, &items, room_size_mm, building)?;
+    report(PhotoMapStage::Saving { total });
     let saved = store.save_scene(&scene, false).map_err(|e| e.to_string())?;
     Ok(Mapped {
         saved,
@@ -201,19 +219,26 @@ impl SceneEditorPane {
         cmd.arg(runtime::user_data().join("agent_profile.json"))
             .arg(path);
         let store = project();
-        let (tx, result) = mpsc::channel();
+        let (tx, events) = mpsc::channel();
+        let started = std::time::Instant::now();
         let title = name.to_owned();
         std::thread::Builder::new()
             .name("photo-map".into())
             .spawn(move || {
-                let mapped = read_output(cmd).and_then(|out| save_map(&store, &title, out));
-                let _ = tx.send(mapped);
+                let mapped = read_output(cmd).and_then(|out| {
+                    save_map(&store, &title, out, |stage| {
+                        let _ = tx.send(MapEvent::Stage(stage));
+                    })
+                });
+                let _ = tx.send(MapEvent::Finished(mapped));
                 Cx::post_action(PhotoMapReady);
             })
             .map_err(|e| e.to_string())?;
         self.photo_map_job = Some(MapJob {
             snapshot: self.editor.scene.clone(),
-            result,
+            started,
+            stage: PhotoMapStage::Recognizing,
+            events,
         });
         self.photo_map_notice(
             cx,
@@ -224,12 +249,18 @@ impl SceneEditorPane {
     }
 
     pub(super) fn finish_photo_map(&mut self, cx: &mut Cx) -> Option<(String, bool)> {
-        let job = self.photo_map_job.as_ref()?;
-        let result = match job.result.try_recv() {
-            Ok(output) => output,
-            Err(mpsc::TryRecvError::Empty) => return None,
-            Err(_) => Err("照片建模进程已断开".into()),
+        let job = self.photo_map_job.as_mut()?;
+        // Consume all work reported since the previous frame. A fast save
+        // shouldn't be held up by animating every object individually.
+        let result = loop {
+            match job.events.try_recv() {
+                Ok(MapEvent::Stage(stage)) => job.stage = stage,
+                Ok(MapEvent::Finished(output)) => break output,
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(_) => break Err("照片建模进程已断开".into()),
+            }
         };
+        let seconds = job.started.elapsed().as_secs_f64();
         let changed = job.snapshot != self.editor.scene
             || self.editor.scene != self.baseline
             || self.review_active()
@@ -262,7 +293,7 @@ impl SceneEditorPane {
                             Some(Camera::architectural(self.editor.scene.room_m, height));
                         self.cutaway_from_view();
                     }
-                    (format!("已保存到场景库「{name}」 · {count} 个物体。单张照片的尺寸和位置为估计值，可继续编辑。"),true)
+                    (format!("已保存到场景库「{name}」 · {count} 个物体 · 用时 {seconds:.1} 秒。单张照片的尺寸和位置为估计值，可继续编辑。"),true)
                 }
             }
         };
@@ -350,7 +381,7 @@ impl SceneEditorPane {
                 return Ok(());
             }
             let mut scene = self.editor.scene.clone();
-            place_entries(&store, &mut scene, &items, room)?;
+            place_entries(&store, &mut scene, &items, room, |_| {})?;
             self.refresh(cx)?;
             self.starter_dismissed = true;
             self.commit(cx, scene);

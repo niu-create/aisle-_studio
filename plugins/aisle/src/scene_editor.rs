@@ -22,6 +22,13 @@ mod photo;
 mod rules;
 mod templates;
 mod tabletop;
+
+#[derive(Clone, Copy)]
+pub(super) enum PhotoMapStage {
+    Recognizing,
+    Building { done: usize, total: usize },
+    Saving { total: usize },
+}
 mod workcell;
 mod workspace;
 use dorobot_studio_core::survey::scene::agent_edit::{EditSource, changed_ids};
@@ -3133,6 +3140,11 @@ impl SceneEditorPaneRef {
     }
     pub(super) fn finish_photo_map(&self, cx: &mut Cx) -> Option<(String, bool)> {
         self.borrow_mut()?.finish_photo_map(cx)
+    }
+    pub(super) fn photo_map_progress(&self) -> Option<(PhotoMapStage, std::time::Duration)> {
+        let editor = self.borrow()?;
+        let job = editor.photo_map_job.as_ref()?;
+        Some((job.stage, job.started.elapsed()))
     }
     pub fn expanded(&self) -> bool {
         self.borrow().is_some_and(|w| w.expanded)

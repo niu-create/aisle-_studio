@@ -109,6 +109,11 @@ script_mod! {
         }
         import_result := Label{width:Fill max_lines:3 text:"JPEG and PNG · Drop files in the photo area"}
         photo_map_status := Label{visible:false width:Fill max_lines:3}
+        photo_map_progress := Line{visible:false spacing:12
+            photo_map_stage := Label{width:Fit}
+            photo_map_meter := ProgressBar{width:Fill height:8 ease_secs:0.0}
+            photo_map_elapsed := Label{width:Fit}
+        }
         photo_map_options := Line{visible:false
             Label{text:"Mapping notes (optional)"}
             photo_map_notes := Field{empty_text:"Room dimensions, doorway or objects to omit"}
