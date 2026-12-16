@@ -1,0 +1,59 @@
+{
+  "id": "05_narrow_gate_cyan_beacon",
+  "title": "S-Chicane Narrow-Gate A* Slalom & Cyan vs Purple Inspection",
+  "outer_agent": "antigravity",
+  "passed": true,
+  "solved_on_round": 5,
+  "sim_time_s": 61.4299986269325,
+  "wall_time_s": 306.3,
+  "ticks": 6143,
+  "video_frames": 306,
+  "dora_nodes": [
+    "arena_node",
+    "perception_node",
+    "motion_node",
+    "skill_node"
+  ],
+  "checks": [
+    {
+      "detail": "robot->'Cyan Target Beacon' dist=0.506m (req [0.25,0.58]), bearing=5.0deg (req <= Some(25.0))",
+      "measured": {
+        "bearing_deg": 4.9760791005566585,
+        "dist_m": 0.5061801219775691,
+        "object_xyz": [
+          2.42,
+          -0.32,
+          0.1
+        ],
+        "robot_xy": [
+          1.9183197021484375,
+          -0.3873438537120819
+        ]
+      },
+      "name": "inspect_cyan_beacon",
+      "passed": true,
+      "type": "robot_near_object"
+    },
+    {
+      "detail": "0 forbidden static obstacle contacts",
+      "measured": {
+        "all_contacts": {},
+        "forbidden_contacts": {}
+      },
+      "name": "zero_obstacle_contacts",
+      "passed": true,
+      "type": "zero_contacts"
+    },
+    {
+      "detail": "wheel_guard ok=true, tilt_deg=0.12",
+      "measured": {
+        "ok": true,
+        "supported_ticks": 1116,
+        "tilt_deg": 0.12276805520305561
+      },
+      "name": "upright_supported",
+      "passed": true,
+      "type": "wheel_guard_ok"
+    }
+  ]
+}

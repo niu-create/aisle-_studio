@@ -1,8 +1,8 @@
 //! Local simulation jobs shared by the four AISLE Studio panels.
 mod room_pair;
-pub use dorobot_nexus_native::{
-    LiveCadenceBasis, LiveViewControl, LiveViewMode, SimViewWindow, MIN_ENV_OBJECT_EXTENT_M,
-};
+pub use dorobot_nexus_native::{LiveCadenceBasis, LiveViewControl, LiveViewMode, SimViewWindow};
+mod fleet_watch;
+pub const MIN_ENV_OBJECT_EXTENT_M: f64 = 0.00001;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -108,6 +108,111 @@ fn agent_proposal(reply: Result<String, String>) -> io::Result<AgentProposal> {
     Ok(proposal)
 }
 
+/// Pick-and-place (`table-transfer`) controller settings proposed by a coding agent.
+#[derive(Debug, Default, PartialEq)]
+struct PickupAgentProposal {
+    target_objects: Vec<String>,
+    target_surfaces: Vec<String>,
+    rationale: Option<String>,
+}
+
+fn pickup_agent_proposal(reply: Result<String, String>) -> io::Result<PickupAgentProposal> {
+    let reply = reply.map_err(|reason| {
+        io::Error::other(format!(
+            "No coding agent answered, so no controller was prepared ({reason})"
+        ))
+    })?;
+    let parsed: Option<Value> = reply
+        .find('{')
+        .and_then(|s| reply.rfind('}').filter(|e| *e > s).map(|e| &reply[s..=e]))
+        .and_then(|slice| serde_json::from_str::<Value>(slice).ok());
+    let string_list = |key: &str| -> Vec<String> {
+        parsed
+            .as_ref()
+            .and_then(|v| v[key].as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let is_transfer_kind = parsed
+        .as_ref()
+        .and_then(|v| v["kind"].as_str())
+        .is_some_and(|k| k.eq_ignore_ascii_case("table-transfer"));
+    let target_objects = string_list("target_objects");
+    let target_surfaces = string_list("target_surfaces");
+    if !is_transfer_kind && target_objects.is_empty() && target_surfaces.is_empty() {
+        return Err(io::Error::other(
+            "The coding agent answered without pickup controller settings, so no controller was prepared",
+        ));
+    }
+    let rationale = parsed
+        .as_ref()
+        .and_then(|v| v["rationale"].as_str())
+        .map(str::to_owned)
+        .or_else(|| {
+            (!reply.trim().is_empty()).then(|| reply.trim().chars().take(180).collect::<String>())
+        });
+    Ok(PickupAgentProposal {
+        target_objects,
+        target_surfaces,
+        rationale,
+    })
+}
+
+/// Extracts `(is_pickup, target_object_names, target_surface_names)` from a bound task JSON file.
+fn extract_bound_pickup_targets(path: &Path) -> (bool, Vec<String>, Vec<String>) {
+    let Ok(bytes) = fs::read(path) else {
+        return (false, Vec::new(), Vec::new());
+    };
+    let Ok(bt) = serde_json::from_slice::<crate::survey::task::BoundTask>(&bytes) else {
+        return (false, Vec::new(), Vec::new());
+    };
+    let id_to_name: std::collections::HashMap<&str, &str> = bt
+        .scene
+        .instances
+        .iter()
+        .map(|inst| (inst.id.as_str(), inst.name.as_str()))
+        .collect();
+    let resolve = |raw: &str| -> String {
+        id_to_name
+            .get(raw)
+            .copied()
+            .unwrap_or(raw)
+            .trim()
+            .to_owned()
+    };
+    match &bt.goal {
+        crate::survey::task::SceneGoal::Pickup { pickup, placement } => (
+            true,
+            vec![resolve(pickup)],
+            vec![resolve(&placement.instance)],
+        ),
+        crate::survey::task::SceneGoal::General {
+            target_objects,
+            target_surfaces,
+            ..
+        } => {
+            let objs: Vec<String> = target_objects
+                .iter()
+                .map(|s| resolve(s))
+                .filter(|s| !s.is_empty())
+                .collect();
+            let surfs: Vec<String> = target_surfaces
+                .iter()
+                .map(|s| resolve(s))
+                .filter(|s| !s.is_empty())
+                .collect();
+            let is_pickup = (!objs.is_empty() && !surfs.is_empty())
+                || dorobot_nexus_native::pickup::is_pickup_task_text(&bt.instruction);
+            (is_pickup, objs, surfs)
+        }
+        crate::survey::task::SceneGoal::Standing { .. } => (false, Vec::new(), Vec::new()),
+    }
+}
+
 /// The skill pinned for `robot` in Task > Skill library, locked the way the Python worker locks
 /// it into `spec_skill` (the installed package and the identity of the runtime that runs it), or
 /// `None` when no skill is pinned. A pinned skill that cannot be locked fails the preparation:
@@ -116,17 +221,8 @@ fn lock_selected_skill(studio: &Path, state: &Path, robot: &str) -> io::Result<O
     if !state.join(format!("selected-{robot}.json")).is_file() {
         return Ok(None);
     }
-    let reply = python_command(studio)?
-        .arg(studio.join("tools/aisle_workbench/spec_catalog.py"))
-        .arg("lock")
-        .args(["--robot", robot, "--state"])
-        .arg(state)
-        .stdin(Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .and_then(|out| serde_json::from_slice::<Value>(&out.stdout).ok());
-    skill_lock(reply.unwrap_or_default()).map(Some)
+    let reply = crate::api::spec_catalog::lock(studio, state, robot);
+    skill_lock(reply).map(Some)
 }
 
 /// The safety policy a controller-synthesis question is asked under. `Full access` belongs to
@@ -207,6 +303,19 @@ mod prepare_tests {
         // A partial answer is still the agent's: missing settings keep their defaults later.
         let partial = agent_proposal(Ok("{\"kp\":18}".into())).unwrap();
         assert_eq!((partial.joint, partial.kp), (None, Some(18.0)));
+    }
+
+    #[test]
+    fn pickup_agent_proposal_parses_targets_and_rejects_empty_replies() {
+        assert!(pickup_agent_proposal(Err("missing cli".into())).is_err());
+        assert!(pickup_agent_proposal(Ok("{\"note\":\"none\"}".into())).is_err());
+        let p = pickup_agent_proposal(Ok(
+            r#"{"kind":"table-transfer","target_objects":["Red floor cube","Blue floor cube"],"target_surfaces":["Workbench table"],"rationale":"Pick cubes cleanly"}"#.into(),
+        ))
+        .unwrap();
+        assert_eq!(p.target_objects, vec!["Red floor cube", "Blue floor cube"]);
+        assert_eq!(p.target_surfaces, vec!["Workbench table"]);
+        assert_eq!(p.rationale.as_deref(), Some("Pick cubes cleanly"));
     }
 
     #[test]
@@ -344,14 +453,6 @@ pub enum Action {
     OlderPlan,
     NewerPlan,
     Run,
-    ToggleMobileGrasp,
-    EntranceDemo,
-    PairDemo,
-    DualTransfer,
-    CycleGraspVideo,
-    FixedRightGrasp,
-    SceneRightGrasp,
-    SceneLeftGrasp,
     Workers(bool),
     CycleBackgroundPeriod,
     ToggleObservationClock,
@@ -517,15 +618,25 @@ fn change_frame(trial: &Path, action_tick: u64, result: &Value) -> Option<Change
     let fps = recording["fps"]
         .as_f64()
         .filter(|v| v.is_finite() && *v > 0.)?;
-    let samples = recording["samples"].as_array()?;
-    let ticks = samples
-        .iter()
-        .map(|row| row["step"].as_u64())
-        .collect::<Option<Vec<_>>>()?;
-    if ticks.is_empty()
-        || ticks.len() as u64 != result["frames"].as_u64()?
-        || !ticks.windows(2).all(|w| w[0] < w[1])
-    {
+    let (ticks, count) = if let Some(steps) = recording["video_steps"].as_array() {
+        (
+            steps
+                .iter()
+                .map(Value::as_u64)
+                .collect::<Option<Vec<_>>>()?,
+            result["video_frames"].as_u64()?,
+        )
+    } else {
+        (
+            recording["samples"]
+                .as_array()?
+                .iter()
+                .map(|row| row["step"].as_u64())
+                .collect::<Option<Vec<_>>>()?,
+            result["frames"].as_u64()?,
+        )
+    };
+    if ticks.is_empty() || ticks.len() as u64 != count || !ticks.windows(2).all(|w| w[0] < w[1]) {
         return None;
     }
     // LeRobot timestamps are zero-based frame numbers divided by the recorded FPS.
@@ -646,6 +757,14 @@ fn compare_transfer(
         let Some(old_cal) = read(previous, "calibration.json") else {
             continue;
         };
+        let native_pair = source["adapter"] == "dorobot_nexus_native::pickup"
+            && source["adapter"] == old["adapter"]
+            && source["perception_mode"] == "onboard_rgb"
+            && source["perception_mode"] == old["perception_mode"]
+            && current["environment_objects"].is_array()
+            && current["environment_objects"] == prior["environment_objects"]
+            && source["backend"] == old["backend"]
+            && source["nexus"] == old["nexus"];
         if (pinned_room.is_none() && source["room_revision_sha256"] != old["room_revision_sha256"])
             || source["wrist_rgb_timing"].as_str().unwrap_or("normal")
                 != old["wrist_rgb_timing"].as_str().unwrap_or("normal")
@@ -658,21 +777,22 @@ fn compare_transfer(
                 && (!source["support_code_hashes"]["nano_moving_grasp.py"].is_string()
                     || source["support_code_hashes"]["nano_moving_grasp.py"]
                         != old["support_code_hashes"]["nano_moving_grasp.py"]))
-            || !["recipe", "nexus", "adapter_hash", "backend"]
-                .iter()
-                .all(|k| !source[*k].is_null() && source[*k] == old[*k])
-            || ![
-                "nano_living.py",
-                "run_rgb_approach.py",
-                "run_rgb_transfer.py",
-                "nano_cameras.py",
-                "nano_visuals.py",
-            ]
-            .iter()
-            .all(|k| {
-                source["support_code_hashes"][*k].is_string()
-                    && source["support_code_hashes"][*k] == old["support_code_hashes"][*k]
-            })
+            || (!native_pair
+                && (!["recipe", "nexus", "adapter_hash", "backend"]
+                    .iter()
+                    .all(|k| !source[*k].is_null() && source[*k] == old[*k])
+                    || ![
+                        "nano_living.py",
+                        "run_rgb_approach.py",
+                        "run_rgb_transfer.py",
+                        "nano_cameras.py",
+                        "nano_visuals.py",
+                    ]
+                    .iter()
+                    .all(|k| {
+                        source["support_code_hashes"][*k].is_string()
+                            && source["support_code_hashes"][*k] == old["support_code_hashes"][*k]
+                    })))
             || !["cameras", "joint_names", "rolling_radius_m"]
                 .iter()
                 .all(|k| calibration[*k] == old_cal[*k])
@@ -684,7 +804,13 @@ fn compare_transfer(
         let Some(previous_count) = settled(&prior) else {
             continue;
         };
-        let code = if source["policy_sha256"] == old["policy_sha256"]
+        let code = if native_pair {
+            if source["controller_sha256"] == old["controller_sha256"] {
+                "Same native controller."
+            } else {
+                "Native controller changed."
+            }
+        } else if source["policy_sha256"] == old["policy_sha256"]
             && source["support_code_hashes"] == old["support_code_hashes"]
         {
             "Same local policy and support code."
@@ -728,17 +854,32 @@ fn compare_transfer(
                     .join("grasp-observations")
                     .join(format!("{tick:06}.npz"))
             };
-            path.is_file().then(|| (trial.to_owned(), tick))
+            (path.is_file()
+                || trial
+                    .join(format!("grasp-observations/{tick:06}/head.png"))
+                    .is_file())
+            .then(|| (trial.to_owned(), tick))
         };
-        let packets = trace
-            .ticks
-            .map(|[a, b]| {
-                [
-                    packet(previous, &prior, &old_cal, a),
-                    packet(path, current, &calibration, b),
-                ]
-            })
-            .unwrap_or_default();
+        let packets = if native_pair {
+            let [a, b] = trace
+                .ticks
+                .map(|[a, b]| [Some(a), Some(b)])
+                .unwrap_or([None, None]);
+            [
+                super::observation::retained_tick(previous, a).map(|tick| (previous.clone(), tick)),
+                super::observation::retained_tick(path, b).map(|tick| (path.to_owned(), tick)),
+            ]
+        } else {
+            trace
+                .ticks
+                .map(|[a, b]| {
+                    [
+                        packet(previous, &prior, &old_cal, a),
+                        packet(path, current, &calibration, b),
+                    ]
+                })
+                .unwrap_or_default()
+        };
         let outcome = |v: &Value| {
             if v["task_success"] == true {
                 "passed"
@@ -893,6 +1034,10 @@ pub struct Workbench {
     pub plan: Value,
     pub evidence: Value,
     pub progress: Value,
+    // The Run view follows the current simulation, independent of Evidence history selection.
+    pub live_receipt: Value,
+    trial_started: Option<Instant>,
+    last_elapsed: Option<Duration>,
     pub selected: Option<PathBuf>,
     pub skill_package: Option<(PathBuf, usize, usize)>,
     pub history: Vec<PathBuf>,
@@ -937,8 +1082,6 @@ pub struct Workbench {
     exports: std::collections::BTreeMap<PathBuf, PathBuf>,
     pub background_period_s: f32,
     pub observation_clock: ObservationClock,
-    pub mobile_grasp: Option<bool>,
-    pub grasp_video: &'static str,
     pub record_video: bool,
     pub record_video_fps: u32,
     pub live_view: Arc<LiveViewControl>,
@@ -986,6 +1129,9 @@ impl Workbench {
             prepared_sha256: None,
             trace: Vec::new(),
             live: None,
+            live_receipt: Value::Null,
+            trial_started: None,
+            last_elapsed: None,
             revisions: Vec::new(),
             controller_diff: None,
             compliant: false,
@@ -1023,8 +1169,6 @@ impl Workbench {
             exports: Default::default(),
             background_period_s: 1.0,
             observation_clock: ObservationClock::Simulation,
-            mobile_grasp: None,
-            grasp_video: "all",
             record_video: true,
             record_video_fps: 20,
             live_view: Arc::new(LiveViewControl::default()),
@@ -1118,8 +1262,21 @@ impl Workbench {
     pub fn running_local_trial(&self) -> bool {
         self.job.as_ref().is_some_and(|job| job.op == "run")
     }
-    pub fn running_room_navigation(&self) -> bool {
-        self.running_local_trial() && self.progress["kind"] == "nano-room-mobile-pick"
+    pub fn trial_elapsed(&self) -> Option<Duration> {
+        self.trial_started.map(|start| start.elapsed()).or(self.last_elapsed)
+    }
+    fn start_clock(&mut self) {
+        self.trial_started = Some(Instant::now());
+        self.last_elapsed = None;
+        self.live_receipt = Value::Null;
+        self.progress = Value::Null;
+    }
+    fn end_clock(&mut self, dir: &Path) {
+        self.last_elapsed = self.trial_started.take().map(|start| start.elapsed());
+        self.live_receipt = Self::receipt(dir);
+        if let Some(p) = read(dir, "progress.json") {
+            self.progress = p;
+        }
     }
     pub fn preflighting(&self) -> bool {
         self.job
@@ -1167,7 +1324,6 @@ impl Workbench {
             "impact": self.impact,
             "compact_visuals": self.compact_visuals,
             "onboard_context": self.onboard_context,
-            "grasp_video": self.grasp_video,
             "record_video": self.record_video,
             "record_video_fps": self.record_video_fps,
             "live_view_mode": self.live_view.mode() as u8,
@@ -1192,9 +1348,6 @@ impl Workbench {
         self.impact = setup["impact"].as_bool().unwrap_or(false);
         self.compact_visuals = setup["compact_visuals"].as_bool().unwrap_or(false);
         self.onboard_context = setup["onboard_context"].as_bool().unwrap_or(false);
-        self.grasp_video = match setup["grasp_video"].as_str() {
-            Some("next") => "next", Some("off") => "off", _ => "all",
-        };
         self.record_video = setup["record_video"].as_bool().unwrap_or(true);
         self.record_video_fps = setup["record_video_fps"]
             .as_u64()
@@ -1264,6 +1417,8 @@ impl Workbench {
                     .is_some_and(|n| n.to_string_lossy().ends_with(&suffix))
             })
             .cloned();
+        self.live_receipt = self.live.as_deref().map(Self::receipt).unwrap_or_default();
+        self.last_elapsed = None;
         self.progress = self
             .live
             .as_ref()
@@ -1543,18 +1698,77 @@ impl Workbench {
         dir: &Path,
         running_status: &str,
     ) -> Option<io::Result<()>> {
-        if std::env::var_os("DOROBOT_USE_PYTHON_WORKER").is_some() {
+        if op != "run" && std::env::var("DOROBOT_USE_PYTHON_WORKER").as_deref() == Ok("1") {
             return None;
         }
-        if !matches!(op, "scene" | "prepare" | "run" | "export" | "evaluate") {
-            return None;
+        if op == "compare-observations" {
+            let Some(pair) = &self.transfer_comparison else {
+                return Some(Err(io::Error::other("Select a matched Nano trial")));
+            };
+            let packets = pair.packets.clone();
+            let out = dir.to_owned();
+            self.job = Some(Job {
+                runner: JobRunner::Native(Some(std::thread::spawn(move || {
+                    fs::create_dir_all(&out)?;
+                    super::observation::compare(&packets, &out).map_err(io::Error::other)
+                }))),
+                dir: dir.to_owned(),
+                op,
+                last: Instant::now(),
+            });
+            self.status = running_status.to_owned();
+            return Some(Ok(()));
         }
-        // Preserve legacy Python recipes only when explicitly active and Python runtime is configured.
-        let legacy_kind = matches!(
-            self.plan["kind"].as_str(),
-            Some("table-transfer" | "visual-approach" | "standing-inspection")
-        );
-        if op == "run" && legacy_kind && std::env::var_os("DOROBOT_AISLE_PYTHON").is_some() {
+        if op == "fleet-watch" {
+            let node = self.worker_node.clone();
+            let job = self.fleet["selected"].clone();
+            let Some(id) = job["id"].as_str().filter(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            }) else {
+                return Some(Err(io::Error::other("Select a local worker job")));
+            };
+            let spool = self.root.join("local-worker");
+            let native = self.root.join(id);
+            let trial = if native.is_dir() {
+                native
+            } else {
+                spool.join(id).join("trial")
+            };
+            let cancel = Arc::new(dorobot_nexus_native::SimCancel::default());
+            let stop = cancel.clone();
+            let out = dir.to_owned();
+            if let Err(e) = fs::create_dir_all(&out) {
+                return Some(Err(e));
+            }
+            self.watcher = Some(Job {
+                runner: JobRunner::NativeRun(
+                    Some(std::thread::spawn(move || {
+                        fleet_watch::watch(&node, job, &trial, &spool, &out, &stop)
+                    })),
+                    cancel,
+                ),
+                dir: dir.to_owned(),
+                op,
+                last: Instant::now(),
+            });
+            self.worker_preview = Some(dir.to_owned());
+            return Some(Ok(()));
+        }
+        if !matches!(
+            op,
+            "scene"
+                | "prepare"
+                | "run"
+                | "export"
+                | "evaluate"
+                | "calibrate"
+                | "train-grasp"
+                | "train-reach"
+                | "device-preflight"
+        ) {
             return None;
         }
 
@@ -1596,11 +1810,22 @@ impl Workbench {
                 let robot_cal = self.robot_calibration.clone();
                 let studio_root = crate::runtime::root();
                 let profile_path = crate::runtime::user_data().join("agent_profile.json");
-                let active_bound_sha = crate::survey::Survey::new(self.root.join("survey"))
+                let active_bound = crate::survey::Survey::new(self.root.join("survey"))
                     .active_task_for(self.robot.name())
                     .ok()
-                    .flatten()
-                    .map(|(sha, _)| sha);
+                    .flatten();
+                let active_bound_sha = active_bound.as_ref().map(|(sha, _)| sha.clone());
+                let (bound_is_pickup, bound_objects, bound_surfaces) = active_bound
+                    .as_ref()
+                    .map(|(_, path)| extract_bound_pickup_targets(path))
+                    .unwrap_or_default();
+                let is_nano_pickup = robot.eq_ignore_ascii_case("Nano")
+                    && (bound_is_pickup || dorobot_nexus_native::pickup::is_pickup_task_text(&task));
+                let is_nano_visual_approach = robot.eq_ignore_ascii_case("Nano")
+                    && !is_nano_pickup
+                    && dorobot_nexus_native::is_visual_approach_task_text(&task);
+                let is_g1_standing = robot.eq_ignore_ascii_case("G1")
+                    && dorobot_nexus_native::is_standing_inspection_task_text(&task);
                 let skill_state = self.root.join("spec-skills");
                 let skill_studio = studio_root.clone();
                 let skill_robot = robot.clone();
@@ -1637,10 +1862,33 @@ impl Workbench {
                         let spec_skill =
                             lock_selected_skill(&skill_studio, &skill_state, &skill_robot)?;
                         if planner == Planner::Reference {
-                            dorobot_nexus_native::prepare_controller(
-                                &robot, &urdf_path, &task, &provider, &run_dir, None, None, None,
-                                None, None,
-                            )?;
+                            if is_nano_pickup {
+                                dorobot_nexus_native::prepare_pickup_controller(
+                                    &robot,
+                                    &urdf_path,
+                                    &task,
+                                    &provider,
+                                    &run_dir,
+                                    bound_objects,
+                                    bound_surfaces,
+                                    None,
+                                )?;
+                            } else if is_nano_visual_approach {
+                                dorobot_nexus_native::prepare_visual_approach_controller(
+                                    &robot, &urdf_path, &task, &provider, &run_dir, None, None,
+                                    None,
+                                )?;
+                            } else if is_g1_standing {
+                                dorobot_nexus_native::prepare_standing_inspection_controller(
+                                    &robot, &urdf_path, &task, &provider, &run_dir, None, None,
+                                    None, None, None,
+                                )?;
+                            } else {
+                                dorobot_nexus_native::prepare_controller(
+                                    &robot, &urdf_path, &task, &provider, &run_dir, None, None, None,
+                                    None, None,
+                                )?;
+                            }
                             attach_camera_profile(&run_dir, spec_skill);
                             return Ok(());
                         }
@@ -1666,12 +1914,6 @@ impl Workbench {
                             Planner::OctosDeepSeek => dorobot_agent_bridge::RuntimeKind::Octos,
                             _ => profile.runtime,
                         };
-                        let joints_csv = inspection
-                            .joints
-                            .iter()
-                            .map(|j| j.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ");
                         let feedback_summary = feedback
                             .as_ref()
                             .map(|f| {
@@ -1682,6 +1924,149 @@ impl Workbench {
                                 format!("prior_result={res}\nprior_controller={prev_ctrl}")
                             })
                             .unwrap_or_else(|| "none (first synthesis)".into());
+                        if is_nano_pickup {
+                            let bound_objs_json = serde_json::to_string(&bound_objects)
+                                .unwrap_or_else(|_| "[]".into());
+                            let bound_surfs_json = serde_json::to_string(&bound_surfaces)
+                                .unwrap_or_else(|_| "[]".into());
+                            let prompt = format!(
+                                "You are the AISLE mobile manipulation controller synthesizer for {robot} (floating-base Nexus3D table-transfer).\n\
+                                 Task: {task}\n\
+                                 Bound scene target objects: {bound_objs_json}\n\
+                                 Bound scene target surfaces: {bound_surfs_json}\n\
+                                 Prior trial feedback:\n{feedback_summary}\n\
+                                 Select the ordered target_objects to pick up and target_surfaces to place them on.\n\
+                                 Respond with ONLY a single JSON object (no markdown): \
+                                 {{\"kind\":\"table-transfer\",\"target_objects\":[\"...\"],\"target_surfaces\":[\"...\"],\"rationale\":\"<1 sentence>\"}}"
+                            );
+                            let (tx, _rx) = std::sync::mpsc::channel();
+                            let reply = dorobot_agent_bridge::run_native_turn(
+                                &profile,
+                                &prompt,
+                                &studio_root,
+                                "aisle-prepare",
+                                &tx,
+                                || {},
+                            )
+                            .map_err(|e| e.to_string());
+                            let proposal = pickup_agent_proposal(reply)?;
+                            let objs = if proposal.target_objects.is_empty() {
+                                bound_objects
+                            } else {
+                                proposal.target_objects
+                            };
+                            let surfs = if proposal.target_surfaces.is_empty() {
+                                bound_surfaces
+                            } else {
+                                proposal.target_surfaces
+                            };
+                            dorobot_nexus_native::prepare_pickup_controller(
+                                &robot,
+                                &urdf_path,
+                                &task,
+                                profile.runtime.default_binary(),
+                                &run_dir,
+                                objs,
+                                surfs,
+                                proposal.rationale,
+                            )?;
+                            attach_camera_profile(&run_dir, spec_skill);
+                            return Ok(());
+                        }
+                        if is_nano_visual_approach {
+                            let prompt = format!(
+                                "You are the AISLE pure-RGB visual-approach controller synthesizer for {robot}.\n\
+                                 Task: {task}\n\
+                                 Prior trial feedback:\n{feedback_summary}\n\
+                                 Choose the target cube color (red|green|blue) and standoff distance in metres (0.40..0.55).\n\
+                                 Respond with ONLY a single JSON object (no markdown): \
+                                 {{\"kind\":\"visual-approach\",\"color\":\"red\",\"standoff_m\":0.45,\"rationale\":\"<1 sentence>\"}}"
+                            );
+                            let (tx, _rx) = std::sync::mpsc::channel();
+                            let reply = dorobot_agent_bridge::run_native_turn(
+                                &profile,
+                                &prompt,
+                                &studio_root,
+                                "aisle-prepare",
+                                &tx,
+                                || {},
+                            )
+                            .map_err(|e| io::Error::other(format!("No coding agent answered, so no controller was prepared ({e})")))?;
+                            let parsed: Option<Value> = reply
+                                .find('{')
+                                .and_then(|s| reply.rfind('}').filter(|e| *e > s).map(|e| &reply[s..=e]))
+                                .and_then(|slice| serde_json::from_str::<Value>(slice).ok());
+                            let color = parsed.as_ref().and_then(|v| v["color"].as_str());
+                            let standoff = parsed.as_ref().and_then(|v| v["standoff_m"].as_f64());
+                            let rationale = parsed
+                                .as_ref()
+                                .and_then(|v| v["rationale"].as_str())
+                                .map(str::to_owned);
+                            dorobot_nexus_native::prepare_visual_approach_controller(
+                                &robot,
+                                &urdf_path,
+                                &task,
+                                profile.runtime.default_binary(),
+                                &run_dir,
+                                color,
+                                standoff,
+                                rationale,
+                            )?;
+                            attach_camera_profile(&run_dir, spec_skill);
+                            return Ok(());
+                        }
+                        if is_g1_standing {
+                            let prompt = format!(
+                                "You are the AISLE floating-base G1 standing-inspection controller synthesizer.\n\
+                                 Task: {task}\n\
+                                 Prior trial feedback:\n{feedback_summary}\n\
+                                 Choose the shoulder joint, displacement delta_rad (magnitude 0.03..0.15), and optional trunk_pitch_rad (0.0 or -0.10) / trunk_yaw_rad (0.0, 0.34906585, or 0.52359878).\n\
+                                 Respond with ONLY a single JSON object (no markdown): \
+                                 {{\"kind\":\"standing-inspection\",\"joint\":\"left_shoulder_pitch_joint\",\"delta_rad\":0.10,\"trunk_pitch_rad\":0.0,\"trunk_yaw_rad\":0.0,\"rationale\":\"<1 sentence>\"}}"
+                            );
+                            let (tx, _rx) = std::sync::mpsc::channel();
+                            let reply = dorobot_agent_bridge::run_native_turn(
+                                &profile,
+                                &prompt,
+                                &studio_root,
+                                "aisle-prepare",
+                                &tx,
+                                || {},
+                            )
+                            .map_err(|e| io::Error::other(format!("No coding agent answered, so no controller was prepared ({e})")))?;
+                            let parsed: Option<Value> = reply
+                                .find('{')
+                                .and_then(|s| reply.rfind('}').filter(|e| *e > s).map(|e| &reply[s..=e]))
+                                .and_then(|slice| serde_json::from_str::<Value>(slice).ok());
+                            let joint = parsed.as_ref().and_then(|v| v["joint"].as_str());
+                            let delta = parsed.as_ref().and_then(|v| v["delta_rad"].as_f64());
+                            let trunk_pitch = parsed.as_ref().and_then(|v| v["trunk_pitch_rad"].as_f64());
+                            let trunk_yaw = parsed.as_ref().and_then(|v| v["trunk_yaw_rad"].as_f64());
+                            let rationale = parsed
+                                .as_ref()
+                                .and_then(|v| v["rationale"].as_str())
+                                .map(str::to_owned);
+                            dorobot_nexus_native::prepare_standing_inspection_controller(
+                                &robot,
+                                &urdf_path,
+                                &task,
+                                profile.runtime.default_binary(),
+                                &run_dir,
+                                joint,
+                                delta,
+                                trunk_pitch,
+                                trunk_yaw,
+                                rationale,
+                            )?;
+                            attach_camera_profile(&run_dir, spec_skill);
+                            return Ok(());
+                        }
+                        let joints_csv = inspection
+                            .joints
+                            .iter()
+                            .map(|j| j.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
                         let repair_guidance = if feedback.is_some() {
                             "REPAIR MODE: The prior trial failed. Keep the requested joint and target displacement, and tune kp/kd using the recorded tracking error and fixture stiffness so the joint settles accurately within tolerance."
                         } else {
@@ -1810,7 +2195,7 @@ impl Workbench {
                     return Some(Err(io::Error::other("Failed to spawn native Nexus thread")));
                 };
                 self.live = Some(out_dir.clone());
-                self.progress = Value::Null;
+                self.start_clock();
                 self.history.push(out_dir.clone());
                 self.select_run(out_dir.clone());
                 self.status = running_status.to_owned();
@@ -1882,12 +2267,147 @@ impl Workbench {
                 });
                 Some(Ok(()))
             }
+            "calibrate" => {
+                let Some(survey_path) = self.calibration_request.take() else {
+                    return Some(Err(io::Error::other("Choose a camera survey")));
+                };
+                if let Err(e) = fs::create_dir_all(&out_dir) {
+                    return Some(Err(e));
+                }
+                let run_dir = out_dir.clone();
+                let root_dir = self.root.clone();
+                let handle = std::thread::Builder::new()
+                    .name("aisle-native-calibrate".into())
+                    .spawn(move || {
+                        let inspection =
+                            dorobot_nexus_native::inspect_urdf(&robot, &urdf_path, &run_dir)?;
+                        let profile = dorobot_nexus_native::trainers::calibrate_nano_cameras(
+                            &survey_path,
+                            &inspection.model_hash,
+                            &run_dir,
+                        )?;
+                        let _ = fs::write(
+                            root_dir.join("nano-camera-profile.json"),
+                            serde_json::to_vec_pretty(&profile).unwrap_or_default(),
+                        );
+                        Ok(())
+                    });
+                let Ok(handle) = handle else {
+                    return Some(Err(io::Error::other("Failed to spawn native calibrate thread")));
+                };
+                self.status = running_status.to_owned();
+                self.job = Some(Job {
+                    runner: JobRunner::Native(Some(handle)),
+                    dir: out_dir,
+                    op,
+                    last: Instant::now(),
+                });
+                Some(Ok(()))
+            }
+            "train-grasp" | "train-reach" => {
+                let trial = match feedback.or_else(|| self.selected.clone()) {
+                    Some(t) => t,
+                    None => return Some(Err(io::Error::other("Select a recorded teacher trial"))),
+                };
+                if let Err(e) = fs::create_dir_all(&out_dir) {
+                    return Some(Err(e));
+                }
+                let run_dir = out_dir.clone();
+                let is_grasp = op == "train-grasp";
+                let handle = std::thread::Builder::new()
+                    .name("aisle-native-train".into())
+                    .spawn(move || {
+                        if is_grasp {
+                            dorobot_nexus_native::trainers::train_nano_grasp_checkpoint(
+                                &trial, None, &run_dir,
+                            )?;
+                        } else {
+                            dorobot_nexus_native::trainers::train_g1_reach_checkpoint(
+                                &trial, None, &run_dir,
+                            )?;
+                        }
+                        Ok(())
+                    });
+                let Ok(handle) = handle else {
+                    return Some(Err(io::Error::other("Failed to spawn native training thread")));
+                };
+                self.status = running_status.to_owned();
+                self.job = Some(Job {
+                    runner: JobRunner::Native(Some(handle)),
+                    dir: out_dir,
+                    op,
+                    last: Instant::now(),
+                });
+                Some(Ok(()))
+            }
+            "device-preflight" => {
+                let trial = match self.selected.clone() {
+                    Some(t) => t,
+                    None => return Some(Err(io::Error::other("Select a simulation trial first"))),
+                };
+                if let Err(e) = fs::create_dir_all(&out_dir) {
+                    return Some(Err(e));
+                }
+                let run_dir = out_dir.clone();
+                let handle = std::thread::Builder::new()
+                    .name("aisle-native-preflight".into())
+                    .spawn(move || {
+                        let inspection =
+                            dorobot_nexus_native::inspect_urdf(&robot, &urdf_path, &run_dir)?;
+                        let ctrl_path = trial.join("controller.json");
+                        let res_path = trial.join("result.json");
+                        let src_path = trial.join("source.json");
+                        let ctrl_sha = dorobot_nexus_native::sha256_file(&ctrl_path)?;
+                        let plan: Value = serde_json::from_slice(&fs::read(&ctrl_path)?)
+                            .map_err(|e| io::Error::other(format!("Invalid controller.json: {e}")))?;
+                        let res: Value = serde_json::from_slice(&fs::read(&res_path)?)
+                            .map_err(|e| io::Error::other(format!("Invalid result.json: {e}")))?;
+                        let src: Value = serde_json::from_slice(&fs::read(&src_path)?)
+                            .unwrap_or(Value::Null);
+                        let passed = res["task_success"].as_bool() == Some(true)
+                            && plan["robot"].as_str() == Some(robot.as_str())
+                            && plan["model_hash"].as_str() == Some(inspection.model_hash.as_str())
+                            && res["controller_hash"].as_str() == Some(ctrl_sha.as_str());
+                        if !passed {
+                            return Err(io::Error::other(
+                                "Select a successful simulation trial with its original controller and model",
+                            ));
+                        }
+                        let report = serde_json::json!({
+                            "ok": true,
+                            "read_only": true,
+                            "robot": robot,
+                            "model_hash": inspection.model_hash,
+                            "controller_sha256": ctrl_sha,
+                            "source_controller_sha256": src["controller_sha256"],
+                            "joint_count": inspection.joint_count,
+                            "trial": trial.file_name().and_then(|s| s.to_str()).unwrap_or(""),
+                            "mode": "native-rust-preflight",
+                        });
+                        fs::write(
+                            run_dir.join("preflight.json"),
+                            serde_json::to_vec_pretty(&report).unwrap_or_default(),
+                        )?;
+                        Ok(())
+                    });
+                let Ok(handle) = handle else {
+                    return Some(Err(io::Error::other("Failed to spawn native preflight thread")));
+                };
+                self.status = running_status.to_owned();
+                self.job = Some(Job {
+                    runner: JobRunner::Native(Some(handle)),
+                    dir: out_dir,
+                    op,
+                    last: Instant::now(),
+                });
+                Some(Ok(()))
+            }
             _ => None,
         }
     }
-    /// Independent fixed-workcell recipe; the currently bound room and controller are preserved.
     pub fn can_generate_skill(&self) -> bool {
         self.selected.is_some() && self.evidence["task_success"] == true
+            && self.evidence["task_mode"] != "cylinder_into_box"
             && matches!(self.evidence["kind"].as_str(), Some(
                 "nano-right-fixed-transfer" | "nano-left-scene-transfer" |
                 "nano-right-scene-transfer" | "nano-room-mobile-pick" | "nano-room-stationary-pick"
@@ -1940,110 +2460,6 @@ impl Workbench {
         Ok(())
     }
 
-    pub fn dual_task_bound(&self) -> bool {
-        if self.robot != Robot::Nano { return false; }
-        let survey = crate::survey::Survey::new(self.root.join("survey"));
-        let Ok(Some((_, path))) = survey.active_task_for("Nano") else { return false };
-        let Some(doc) = fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            else { return false };
-        let text = doc["instruction"].as_str().unwrap_or_default().to_ascii_lowercase();
-        doc["parameters"]["task_mode"] == "dual_transfer" || doc["parameters"]["arm"] == "dual" ||
-            ((["双臂", "双手", "两只手", "左右臂", "dual-arm", "both arms", "dual arm"].iter().any(|s| text.contains(s))
-                || (text.contains("左臂") && text.contains("右臂"))
-                || (text.contains("左手") && text.contains("右手")))
-            && !["不用双臂", "不要双臂", "单臂", "单手", "不用右臂", "不用左臂", "不要左臂", "不要右臂"].iter().any(|s| text.contains(s))
-            && ["抓", "夹", "搬", "叠", "pick", "grasp", "transfer", "stack"].iter().any(|s| text.contains(s)))
-    }
-
-    fn grasp(&mut self, use_scene: bool, arm: &str) -> io::Result<()> {
-        self.start_grasp(use_scene, arm, false, false)
-    }
-
-    fn start_grasp(&mut self, use_scene: bool, arm: &str, entrance_demo: bool, pair: bool) -> io::Result<()> {
-        if self.busy() { return Err(io::Error::other("Another simulation is running")); }
-        if self.robot != Robot::Nano {
-            return Err(io::Error::other("Select Nano to run the right-arm workcell"));
-        }
-        // Keep the user's current scene and binding intact when running the example.
-        let snapshot = if entrance_demo {
-            Some(include_bytes!("../../../../tools/aisle_workbench/mobile_room/entrance_demo.json").to_vec())
-        } else if use_scene {
-            Some(crate::survey::Survey::new(self.root.join("survey")).grasp_snapshot(pair).map_err(io::Error::other)?)
-        } else { None };
-        let studio = crate::runtime::root();
-        let mut cmd = python_command(&studio)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-        let dir = self.root.join(format!("{now}-Nano-run"));
-        fs::create_dir_all(&dir)?;
-        let log = fs::File::create(dir.join("worker.log"))?;
-        let mobile = pair || entrance_demo || (use_scene && arm == "right" && self.mobile_grasp == Some(true));
-        let stationary_lift = !mobile && use_scene && arm == "right" && self.mobile_grasp == Some(false)
-            && snapshot.as_deref().and_then(|s| serde_json::from_slice::<Value>(s).ok())
-                .is_some_and(|v| v["target_surfaces"].as_array().is_some_and(Vec::is_empty));
-        if mobile || stationary_lift {
-            cmd.arg(studio.join("tools/aisle_workbench/mobile_room/run.py"));
-            if stationary_lift { cmd.arg("--stationary"); }
-            if pair { cmd.arg(if arm == "dual" { "--dual" } else { "--pair" }); }
-        } else {
-            cmd.arg(studio.join("tools/aisle_workbench/nano_right_transfer.py")).arg("--arm").arg(arm);
-        }
-        cmd
-            .arg("--model-dir").arg(studio.join("data/adora_nano"))
-            .arg("--out").arg(&dir)
-            .stdout(log.try_clone()?).stderr(log);
-        let record = self.grasp_video != "off";
-        if !record { cmd.arg("--no-video"); }
-        if let Some(mut bytes) = snapshot {
-            if pair {
-                let mut doc: Value = serde_json::from_slice(&bytes)?;
-                doc["target_objects"] = serde_json::json!(["白色方块","黑块"]);
-                let stack = doc["scene"]["instances"].as_array().is_some_and(|objects|
-                    objects.iter().any(|item| item["name"] == "放置台"));
-                if stack {
-                    doc["instruction"] = "从门口出发，将白色方块放到放置台中央，再前往小箱子取黑块，叠在白块上。".into();
-                    doc["target_surfaces"] = serde_json::json!(["放置台","白色方块"]);
-                    doc["parameters"] = serde_json::json!({"task_mode":"stack_transfer","max_stack_offset_m":0.010});
-                    doc["success_criteria"] = serde_json::json!(["两次夹起且搬运不脱落，台面支撑白块，白块支撑黑块，中心相差不足1厘米，松爪后稳定至少0.5秒，无意外碰撞"]);
-                } else {
-                    doc["instruction"] = "从门口出发，将白色方块放到距门墙1.8米、距左墙2米的位置，再把箱上的黑块放在白块往里10厘米处。".into();
-                    doc["target_surfaces"] = serde_json::json!([]);
-                    doc["parameters"] = serde_json::json!({"from_entry_m":1.8,"from_left_m":2.0,"spacing_m":0.10});
-                    doc["success_criteria"] = serde_json::json!(["依次夹起、搬运、松爪并落稳，两块中心偏差均小于2厘米，无意外碰撞"]);
-                }
-                if arm == "dual" {
-                    doc["parameters"]["task_mode"] = "dual_transfer".into();
-                    doc["parameters"]["arm"] = "dual".into();
-                    doc["parameters"]["placement"] = (if stack { "stack" } else { "side_by_side" }).into();
-                    let goal = if stack { "先放白块到放置台，再把黑块叠在白块上" }
-                        else { "先放白块到距门墙1.8米、距左墙2米处，再放黑块到白块往里10厘米处" };
-                    doc["instruction"] = format!("双臂仿真，左臂抓白块收回持稳，再用右臂抓黑块收回持稳，{goal}。").into();
-                    if let Some(criteria) = doc["success_criteria"].as_array_mut() {
-                        criteria.push("双臂同时持物至少0.5秒，先左后右松爪，检查全程碰撞".into());
-                    }
-                }
-                doc["record_video"] = record.into();
-                bytes = serde_json::to_vec_pretty(&doc)?;
-            } else if !mobile && !stationary_lift && record { cmd.arg("--force-video"); }
-            let pinned = dir.join("scene-task.json");
-            fs::write(&pinned, bytes)?;
-            cmd.arg("--scene").arg(pinned);
-        }
-        let child = cmd.spawn()?;
-        if self.grasp_video == "next" {
-            self.grasp_video = "off";
-            if let Err(e) = self.persist_setup() { eprintln!("Could not persist grasp video setting: {e}"); }
-        }
-        self.history.push(dir.clone());
-        self.select_run(dir.clone());
-        self.live = Some(dir.clone());
-        self.progress = if mobile {
-            serde_json::json!({"kind":"nano-room-mobile-pick","arm":arm})
-        } else { Value::Null };
-        self.job = Some(Job { runner: JobRunner::Subprocess(child), dir, op: "run", last: Instant::now() });
-        self.status = if arm == "dual" { "Simulating dual-arm transfer · left white, right black".into() } else if mobile { "Running room navigation and right-arm grasp".into() } else if use_scene { format!("Running Nano {arm}-arm scene task") } else { "Running Nano right-arm fixed workcell".into() };
-        Ok(())
-    }
-
     fn launch(
         &mut self,
         op: &'static str,
@@ -2067,9 +2483,10 @@ impl Workbench {
         let dir = self.root.join(format!("{now}-{robot_name}-{op}"));
         let studio = crate::runtime::root();
 
-        // Pure-native Rust Nexus3D + native coding-agent + native LeRobot export path!
-        // Runs with ZERO Python and ZERO MCP unless DOROBOT_USE_PYTHON_WORKER=1 or a legacy
-        // Python-only recipe (`table-transfer`, `visual-approach`, `standing-inspection`) is active.
+        // Pure-native Rust Nexus3D + native coding-agent + native LeRobot export + native
+        // trainers/calibration path! Runs with ZERO Python and ZERO MCP across all 4 simulation
+        // recipes (`joint-inspection`, `visual-approach`, `table-transfer`, `standing-inspection`)
+        // Local simulation always uses Nexus3D, including when Python helpers are requested.
         if let Some(native_res) = self.try_launch_native(op, planner, feedback.clone(), &robot_name, &dir, &running_status) {
             return native_res;
         }
@@ -2307,7 +2724,7 @@ impl Workbench {
             });
         if op == "run" {
             self.live = Some(dir.clone());
-            self.progress = Value::Null;
+            self.start_clock();
             self.history.push(dir.clone());
             self.select_run(dir.clone());
         }
@@ -2341,6 +2758,7 @@ impl Workbench {
                     self.status = "Stopped by operator".into();
                     let _ = fs::write(j.dir.join("stopped.json"), "{\"stopped\":true}");
                     if j.op == "run" {
+                        self.end_clock(&j.dir);
                         self.select_run(j.dir);
                     } else if j.op == "device-preflight" {
                         let receipt = serde_json::json!({
@@ -2567,22 +2985,7 @@ impl Workbench {
             }
             Action::Inspect => self.launch("scene", Planner::Reference, None)
                 .map(|()| self.scene = Value::Null),
-            Action::Run if self.dual_task_bound() => self.start_grasp(true, "dual", false, true),
-            Action::Run if self.robot == Robot::Nano && self.mobile_grasp.is_some() => self.grasp(true, "right"),
             Action::Run => self.launch("run", Planner::Reference, None),
-            Action::ToggleMobileGrasp => { self.mobile_grasp = match self.mobile_grasp { None => Some(true), Some(true) => Some(false), Some(false) => None }; Ok(()) },
-            Action::EntranceDemo => self.start_grasp(true, "right", true, false),
-            Action::DualTransfer => self.start_grasp(true, "dual", false, true),
-            Action::PairDemo => self.start_grasp(true, "right", false, true),
-            Action::CycleGraspVideo => {
-                self.grasp_video = match self.grasp_video {
-                    "all" => "next", "next" => "off", _ => "all",
-                };
-                self.persist_setup()
-            },
-            Action::FixedRightGrasp => self.grasp(false, "right"),
-            Action::SceneRightGrasp => self.grasp(true, "right"),
-            Action::SceneLeftGrasp => self.grasp(true, "left"),
             Action::ToggleRoomBaseline => self.toggle_room_baseline(),
             Action::SelectTrial(index) => {
                 if let Some(path) = self.history.get(index).cloned() {
@@ -2733,6 +3136,9 @@ impl Workbench {
     fn stop_watch(&mut self) {
         if let Some(mut watch) = self.watcher.take() {
             watch.stop();
+            if let Some(worker) = watch.retire() {
+                let _ = worker.join();
+            }
             let _ = fs::remove_dir_all(watch.dir);
         }
         if let Some(path) = self.worker_preview.take() {
@@ -2741,6 +3147,21 @@ impl Workbench {
         self.worker_observation = Value::Null;
     }
     pub fn poll(&mut self) {
+        // Octos runs independently of the Run tab. Only accept completed local trials.
+        if !self.busy() && self.root.join("octos-trial.json").is_file() {
+            if let Some(marker) = read(&self.root, "octos-trial.json") {
+                if let Some(name) = marker.as_str().filter(|name| name.strip_suffix("-Nano-run")
+                    .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))) {
+                    let trial = self.root.join(name);
+                    if trial.join("result.json").is_file() && !self.history.contains(&trial) {
+                        self.history.push(trial.clone());
+                        self.history.sort();
+                        self.select_run(trial);
+                    }
+                }
+                let _ = fs::remove_file(self.root.join("octos-trial.json"));
+            }
+        }
         if let Some(watch) = self.watcher.as_mut() {
             if watch.last.elapsed() >= Duration::from_millis(100) {
                 watch.last = Instant::now();
@@ -2928,6 +3349,7 @@ impl Workbench {
                 self.revisions.push(p);
             }
             if job.op == "run" {
+                self.end_clock(&job.dir);
                 self.select_run(job.dir);
             }
             self.status = if job.op == "evaluate" {
@@ -2967,6 +3389,7 @@ impl Workbench {
                         serde_json::json!({"message":self.status}).to_string(),
                     );
                 }
+                self.end_clock(&job.dir);
                 self.select_run(job.dir);
             }
         }

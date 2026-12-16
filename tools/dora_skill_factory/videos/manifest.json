@@ -1,0 +1,428 @@
+[
+  {
+    "skill_id": "01_slalom_inspect",
+    "title": "Multi-Obstacle Slalom Navigation & Yellow Beacon Inspection",
+    "passed": true,
+    "ticks": 5937,
+    "sim_time_s": 59.37,
+    "wall_time_s": 298.15,
+    "capture_sim_fps": 10.0,
+    "speed_multiplier": 2.0,
+    "output_fps": 20.0,
+    "frames": 591,
+    "mp4_path": "/Users/yuechen/home/aisle-studio/tools/dora_skill_factory/videos/01_slalom_inspect_2x.mp4",
+    "video_duration_s": 29.55,
+    "resolution": "1280x800",
+    "codec": "h264",
+    "size_bytes": 6288230,
+    "checks": [
+      {
+        "detail": "robot->'Yellow Beacon' dist=0.420m (req [0.25,0.58]), bearing=3.4deg (req <= Some(25.0))",
+        "measured": {
+          "bearing_deg": 3.3808322927816365,
+          "dist_m": 0.419663827429213,
+          "object_xyz": [
+            1.62,
+            0.25,
+            0.09
+          ],
+          "robot_xy": [
+            1.4529882669448853,
+            -0.13499975204467773
+          ]
+        },
+        "name": "inspect_yellow_beacon",
+        "passed": true,
+        "type": "robot_near_object"
+      },
+      {
+        "detail": "0 forbidden static obstacle contacts",
+        "measured": {
+          "all_contacts": {},
+          "forbidden_contacts": {}
+        },
+        "name": "zero_wall_contacts",
+        "passed": true,
+        "type": "zero_contacts"
+      },
+      {
+        "detail": "wheel_guard ok=true, tilt_deg=0.12",
+        "measured": {
+          "ok": true,
+          "supported_ticks": 1400,
+          "tilt_deg": 0.1195398993696967
+        },
+        "name": "upright_supported",
+        "passed": true,
+        "type": "wheel_guard_ok"
+      }
+    ]
+  },
+  {
+    "skill_id": "02_push_clear_crate",
+    "title": "Non-Graspable 12 cm Heavy Yellow Crate Pushing",
+    "passed": true,
+    "ticks": 2820,
+    "sim_time_s": 28.2,
+    "wall_time_s": 162.87,
+    "capture_sim_fps": 10.0,
+    "speed_multiplier": 2.0,
+    "output_fps": 20.0,
+    "frames": 279,
+    "mp4_path": "/Users/yuechen/home/aisle-studio/tools/dora_skill_factory/videos/02_push_clear_crate_2x.mp4",
+    "video_duration_s": 13.95,
+    "resolution": "1280x800",
+    "codec": "h264",
+    "size_bytes": 1991468,
+    "checks": [
+      {
+        "detail": "'Yellow Crate' moved dist=0.434m (dx=+0.432, dy=-0.035; req dist>=0.32)",
+        "measured": {
+          "distance_m": 0.4337837218457975,
+          "dx_m": 0.432331383228302,
+          "dy_m": -0.03546677902340889,
+          "final_xyz": [
+            1.0723336935043335,
+            -0.015468500554561615,
+            0.04949132725596428
+          ],
+          "initial_xyz": [
+            0.6400023102760315,
+            0.019998278468847275,
+            0.049614422023296356
+          ]
+        },
+        "name": "crate_moved_forward",
+        "passed": true,
+        "type": "object_moved_by"
+      },
+      {
+        "detail": "'Yellow Crate' xyz=[1.072,-0.015,0.049] in x=[0.98,1.70], y=[-0.38,0.38]",
+        "measured": {
+          "xyz_m": [
+            1.0723336935043335,
+            -0.015468500554561615,
+            0.04949132725596428
+          ]
+        },
+        "name": "crate_in_target_zone",
+        "passed": true,
+        "type": "object_in_zone"
+      },
+      {
+        "detail": "0 forbidden static obstacle contacts",
+        "measured": {
+          "all_contacts": {},
+          "forbidden_contacts": {}
+        },
+        "name": "zero_wall_contacts",
+        "passed": true,
+        "type": "zero_contacts"
+      },
+      {
+        "detail": "wheel_guard ok=true, tilt_deg=0.01",
+        "measured": {
+          "ok": true,
+          "supported_ticks": 686,
+          "tilt_deg": 0.010388240921308549
+        },
+        "name": "upright_supported",
+        "passed": true,
+        "type": "wheel_guard_ok"
+      }
+    ]
+  },
+  {
+    "skill_id": "03_sort_two_zones",
+    "title": "Hybrid Dual-Modality Sort: Grasp Red Cube to Table + Push Yellow Crate to East Zone",
+    "passed": true,
+    "ticks": 14235,
+    "sim_time_s": 142.35,
+    "wall_time_s": 937.29,
+    "capture_sim_fps": 10.0,
+    "speed_multiplier": 2.0,
+    "output_fps": 20.0,
+    "frames": 1420,
+    "mp4_path": "/Users/yuechen/home/aisle-studio/tools/dora_skill_factory/videos/03_sort_two_zones_2x.mp4",
+    "video_duration_s": 71.0,
+    "resolution": "1280x800",
+    "codec": "h264",
+    "size_bytes": 12576249,
+    "checks": [
+      {
+        "detail": "'Red Cube' on 'Wood Table'=true (xyz=[0.069,0.813,0.459], top_z=0.440), peak_lift=0.668m (req>=0.15)",
+        "measured": {
+          "lift_m": 0.6683059707283974,
+          "on_surface": true,
+          "peak_z_m": 0.6878746747970581,
+          "xyz_m": [
+            0.06918226182460785,
+            0.813041090965271,
+            0.4594956934452057
+          ]
+        },
+        "name": "red_cube_on_wood_table",
+        "passed": true,
+        "type": "object_on_surface"
+      },
+      {
+        "detail": "'Yellow Crate' moved dist=0.452m (dx=+0.431, dy=-0.137; req dist>=0.28)",
+        "measured": {
+          "distance_m": 0.45226018762919734,
+          "dx_m": 0.4310591220855713,
+          "dy_m": -0.13684776425361633,
+          "final_xyz": [
+            1.1510639190673828,
+            -0.47684812545776367,
+            0.049491725862026215
+          ],
+          "initial_xyz": [
+            0.7200047969818115,
+            -0.34000036120414734,
+            0.04962865635752678
+          ]
+        },
+        "name": "yellow_crate_moved",
+        "passed": true,
+        "type": "object_moved_by"
+      },
+      {
+        "detail": "'Yellow Crate' xyz=[1.151,-0.477,0.049] in x=[0.92,1.80], y=[-0.75,0.20]",
+        "measured": {
+          "xyz_m": [
+            1.1510639190673828,
+            -0.47684812545776367,
+            0.049491725862026215
+          ]
+        },
+        "name": "yellow_crate_in_east_zone",
+        "passed": true,
+        "type": "object_in_zone"
+      },
+      {
+        "detail": "0 forbidden static obstacle contacts",
+        "measured": {
+          "all_contacts": {},
+          "forbidden_contacts": {}
+        },
+        "name": "zero_table_contacts",
+        "passed": true,
+        "type": "zero_contacts"
+      },
+      {
+        "detail": "wheel_guard ok=true, tilt_deg=0.00, peak_tilt_deg=0.49 @tick 12900 (req < 5.0)",
+        "measured": {
+          "ok": true,
+          "peak_tilt_deg": 0.48747985678275485,
+          "peak_tilt_tick": 12900,
+          "supported_ticks": 3370,
+          "tilt_deg": 0.0021442291837848724
+        },
+        "name": "upright_supported",
+        "passed": true,
+        "type": "wheel_guard_ok"
+      }
+    ]
+  },
+  {
+    "skill_id": "04_blind_rotated_table",
+    "title": "Pure-RGB Blind Pick-and-Place onto a Rotated Wood Table (12 deg)",
+    "passed": true,
+    "ticks": 4908,
+    "sim_time_s": 49.08,
+    "wall_time_s": 384.02,
+    "capture_sim_fps": 10.0,
+    "speed_multiplier": 2.0,
+    "output_fps": 20.0,
+    "frames": 488,
+    "mp4_path": "/Users/yuechen/home/aisle-studio/tools/dora_skill_factory/videos/04_blind_rotated_table_2x.mp4",
+    "video_duration_s": 24.4,
+    "resolution": "1280x800",
+    "codec": "h264",
+    "size_bytes": 3372940,
+    "checks": [
+      {
+        "detail": "'Red Cube' on 'Wood Table'=true (xyz=[0.083,0.759,0.459], top_z=0.440), peak_lift=0.673m (req>=0.15)",
+        "measured": {
+          "lift_m": 0.673097487539053,
+          "on_surface": true,
+          "peak_z_m": 0.692659854888916,
+          "xyz_m": [
+            0.08280204236507416,
+            0.7586597800254822,
+            0.4594947099685669
+          ]
+        },
+        "name": "red_cube_on_rotated_table",
+        "passed": true,
+        "type": "object_on_surface"
+      },
+      {
+        "detail": "0 forbidden static obstacle contacts",
+        "measured": {
+          "all_contacts": {},
+          "forbidden_contacts": {}
+        },
+        "name": "zero_table_contacts",
+        "passed": true,
+        "type": "zero_contacts"
+      },
+      {
+        "detail": "wheel_guard ok=true, tilt_deg=0.12, peak_tilt_deg=0.12 @tick 2325 (req < 5.0)",
+        "measured": {
+          "ok": true,
+          "peak_tilt_deg": 0.1219601537927342,
+          "peak_tilt_tick": 2325,
+          "supported_ticks": 1152,
+          "tilt_deg": 0.11800953881073234
+        },
+        "name": "upright_supported",
+        "passed": true,
+        "type": "wheel_guard_ok"
+      }
+    ]
+  },
+  {
+    "skill_id": "05_narrow_gate_cyan_beacon",
+    "title": "S-Chicane Narrow-Gate A* Slalom & Cyan vs Purple Inspection",
+    "passed": true,
+    "ticks": 6143,
+    "sim_time_s": 61.43,
+    "wall_time_s": 320.98,
+    "capture_sim_fps": 10.0,
+    "speed_multiplier": 2.0,
+    "output_fps": 20.0,
+    "frames": 611,
+    "mp4_path": "/Users/yuechen/home/aisle-studio/tools/dora_skill_factory/videos/05_narrow_gate_cyan_beacon_2x.mp4",
+    "video_duration_s": 30.55,
+    "resolution": "1280x800",
+    "codec": "h264",
+    "size_bytes": 5925917,
+    "checks": [
+      {
+        "detail": "robot->'Cyan Target Beacon' dist=0.506m (req [0.25,0.58]), bearing=5.0deg (req <= Some(25.0))",
+        "measured": {
+          "bearing_deg": 4.977138229069403,
+          "dist_m": 0.5061849449102127,
+          "object_xyz": [
+            2.42,
+            -0.32,
+            0.1
+          ],
+          "robot_xy": [
+            1.91831636428833,
+            -0.387355238199234
+          ]
+        },
+        "name": "inspect_cyan_beacon",
+        "passed": true,
+        "type": "robot_near_object"
+      },
+      {
+        "detail": "0 forbidden static obstacle contacts",
+        "measured": {
+          "all_contacts": {},
+          "forbidden_contacts": {}
+        },
+        "name": "zero_obstacle_contacts",
+        "passed": true,
+        "type": "zero_contacts"
+      },
+      {
+        "detail": "wheel_guard ok=true, tilt_deg=0.12",
+        "measured": {
+          "ok": true,
+          "supported_ticks": 1421,
+          "tilt_deg": 0.12191328818045391
+        },
+        "name": "upright_supported",
+        "passed": true,
+        "type": "wheel_guard_ok"
+      }
+    ]
+  },
+  {
+    "skill_id": "06_dual_color_select_to_table",
+    "title": "Multi-Color Selective Pick-and-Place: Green Cube to Table (Red & Blue Distractors)",
+    "passed": true,
+    "ticks": 4045,
+    "sim_time_s": 40.45,
+    "wall_time_s": 317.11,
+    "capture_sim_fps": 10.0,
+    "speed_multiplier": 2.0,
+    "output_fps": 20.0,
+    "frames": 401,
+    "mp4_path": "/Users/yuechen/home/aisle-studio/tools/dora_skill_factory/videos/06_dual_color_select_to_table_2x.mp4",
+    "video_duration_s": 20.05,
+    "resolution": "1280x800",
+    "codec": "h264",
+    "size_bytes": 2882628,
+    "checks": [
+      {
+        "detail": "'Green Cube' on 'Wood Table'=true (xyz=[0.043,0.840,0.459], top_z=0.440), peak_lift=0.669m (req>=0.15)",
+        "measured": {
+          "lift_m": 0.6691966131329536,
+          "on_surface": true,
+          "peak_z_m": 0.6887640953063965,
+          "xyz_m": [
+            0.04306170344352722,
+            0.8403729796409607,
+            0.45949509739875793
+          ]
+        },
+        "name": "green_cube_on_wood_table",
+        "passed": true,
+        "type": "object_on_surface"
+      },
+      {
+        "detail": "'Red Cube' xyz=[0.520,-0.260,0.019] in x=[0.46,0.58], y=[-0.32,-0.20]",
+        "measured": {
+          "xyz_m": [
+            0.5199872255325317,
+            -0.25992855429649353,
+            0.019495025277137756
+          ]
+        },
+        "name": "red_distractor_untouched",
+        "passed": true,
+        "type": "object_in_zone"
+      },
+      {
+        "detail": "'Blue Cube' xyz=[0.800,0.280,0.019] in x=[0.74,0.86], y=[0.22,0.34]",
+        "measured": {
+          "xyz_m": [
+            0.7999995946884155,
+            0.28000926971435547,
+            0.01949390582740307
+          ]
+        },
+        "name": "blue_distractor_untouched",
+        "passed": true,
+        "type": "object_in_zone"
+      },
+      {
+        "detail": "0 forbidden static obstacle contacts",
+        "measured": {
+          "all_contacts": {},
+          "forbidden_contacts": {}
+        },
+        "name": "zero_table_contacts",
+        "passed": true,
+        "type": "zero_contacts"
+      },
+      {
+        "detail": "wheel_guard ok=true, tilt_deg=0.02, peak_tilt_deg=0.12 @tick 2020 (req < 5.0)",
+        "measured": {
+          "ok": true,
+          "peak_tilt_deg": 0.12281582809756116,
+          "peak_tilt_tick": 2020,
+          "supported_ticks": 931,
+          "tilt_deg": 0.015486973958597017
+        },
+        "name": "upright_supported",
+        "passed": true,
+        "type": "wheel_guard_ok"
+      }
+    ]
+  }
+]

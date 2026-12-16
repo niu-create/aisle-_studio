@@ -1,8 +1,9 @@
 use crate::replay_scrubber::ReplayCursor;
 use dorobot_studio_core::{
     api::{
-        aisle::{python_command, Workbench},
+        aisle::{Robot, Workbench},
         experiment_replay::{catalog, read, Entry, Replay},
+        trial_revision,
     },
     runtime,
     widgets::video_player::VideoPlayerWidgetRefExt,
@@ -12,7 +13,6 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::Path,
-    process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -107,8 +107,6 @@ pub struct TrialEvidence {
     layout: Value,
     #[rust]
     variants: Vec<Value>,
-    #[rust]
-    children: Vec<Child>,
     #[rust]
     next_poll: Option<Instant>,
 }
@@ -790,55 +788,73 @@ impl TrialEvidence {
     }
     fn operation(&self, op: &str, data: Option<String>) -> Res<String> {
         let e = self.entry()?;
-        let root = runtime::root();
-        let mut cmd = python_command(&root).map_err(msg)?;
-        cmd.arg(root.join("tools/aisle_workbench/trial_revision.py"))
-            .arg(op)
-            .arg(&e.batch)
-            .arg(e.id());
-        if let Some(v) = data {
-            cmd.arg(v);
-        }
-        let out = cmd.stdin(Stdio::null()).output().map_err(msg)?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr)
-                .lines()
-                .last()
-                .unwrap_or("Trial operation failed")
-                .into());
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).trim().into())
+        let parsed: Value = data
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(msg)?
+            .unwrap_or(Value::Null);
+        let out = match op {
+            "annotate" => trial_revision::annotate(&e.batch, e.id(), &parsed).map_err(msg)?,
+            "variant" => trial_revision::save_variant(&e.batch, e.id(), &parsed).map_err(msg)?,
+            _ => return Err(format!("Unsupported trial operation: {op}")),
+        };
+        serde_json::to_string(&out).map_err(msg)
     }
     fn run(&mut self, cx: &mut Cx, variant: Option<String>) -> Res<()> {
-        let path = self.operation(
-            if variant.is_some() {
-                "edited"
-            } else {
-                "original"
-            },
-            variant,
-        )?;
-        let root = runtime::root();
-        let mut cmd: Command = python_command(&root).map_err(msg)?;
-        let log = fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(Path::new(&path).join("supervisor.log"))
-            .map_err(msg)?;
-        self.children.push(
-            cmd.arg(root.join("tools/aisle_workbench/experiment_job.py"))
-                .arg("run")
-                .arg(&path)
-                .stdin(Stdio::null())
-                .stdout(log.try_clone().map_err(msg)?)
-                .stderr(log)
-                .spawn()
-                .map_err(msg)?,
-        );
-        let job = read(&Path::new(&path).join("batch.json")).map_err(msg)?;
+        let e = self.entry()?;
+        let (batch_dir, ctrl_path, task_path, runs) =
+            trial_revision::create_derived_batch(&e.batch, e.id(), variant.as_deref())
+                .map_err(msg)?;
+        let ctrl_doc = read(&ctrl_path).map_err(msg)?;
+        let robot_name = ctrl_doc["robot"].as_str().unwrap_or("Nano").to_owned();
+        let robot_enum = if robot_name.eq_ignore_ascii_case("G1") {
+            Robot::G1
+        } else {
+            Robot::Nano
+        };
+        let urdf_path = robot_enum.model();
+        let first_run_id = runs.first().map(|(id, _)| id.clone());
+        let bg_batch = batch_dir.clone();
+        std::thread::spawn(move || {
+            for (rid, _seed) in runs {
+                let out_dir = bg_batch.join("trials").join(&rid);
+                let req = dorobot_nexus_native::NativeSimRequest {
+                    robot: robot_name.clone(),
+                    urdf_path: urdf_path.clone(),
+                    controller_path: ctrl_path.clone(),
+                    fixture: "standard".into(),
+                    out_dir: out_dir.clone(),
+                    bound_scene_path: task_path.clone(),
+                    env_path: None,
+                    record_video: true,
+                    record_fps: 10,
+                    live_view: None,
+                    cancel: None,
+                    robot_trace: true,
+                };
+                let ok = dorobot_nexus_native::run_native_simulation(&req)
+                    .map(|o| o.task_success)
+                    .unwrap_or(false);
+                if let Ok(mut m) = read(&out_dir.join("manifest.json")) {
+                    m["status"] = json!(if ok { "completed" } else { "failed" });
+                    let _ = fs::write(
+                        out_dir.join("manifest.json"),
+                        serde_json::to_vec_pretty(&m).unwrap_or_default(),
+                    );
+                }
+            }
+            if let Ok(mut bj) = read(&bg_batch.join("batch.json")) {
+                bj["status"] = json!("completed");
+                let _ = fs::write(
+                    bg_batch.join("batch.json"),
+                    serde_json::to_vec_pretty(&bj).unwrap_or_default(),
+                );
+            }
+        });
         self.set(cx, ids!(ev_search), "");
-        self.load(cx, job["repetitions"][0]["run_id"].as_str())?;
-        self.label(cx, ids!(ev_feedback), "Derived run started");
+        self.load(cx, first_run_id.as_deref())?;
+        self.label(cx, ids!(ev_feedback), "Derived native run started");
         Ok(())
     }
     fn actions(&mut self, cx: &mut Cx, a: &Actions) -> Res<()> {
@@ -1048,8 +1064,6 @@ impl TrialEvidence {
             self.loaded = true;
             self.load(cx, None)?;
         }
-        self.children
-            .retain_mut(|c| c.try_wait().ok().flatten().is_none());
         let interval = self.clip.as_ref().map_or(200, |c| c.interval_ms);
         if self.replay.advance(Instant::now(), interval) {
             if !self.replay.is_playing() {
@@ -1076,6 +1090,21 @@ impl TrialEvidence {
     }
 }
 impl TrialEvidenceRef {
+    /// The trial selected in the catalog, for the agent: its list label, then facts about it.
+    pub fn selected_trial_brief(&self) -> Option<(String, Vec<(&'static str, String)>)> {
+        let s = self.borrow()?;
+        let entry = s.entry().ok()?;
+        Some((
+            entry.label(),
+            vec![
+                ("run_id", entry.id().to_owned()),
+                ("batch", entry.batch_name.clone()),
+                ("scene", entry.scene_name.clone()),
+                ("instruction", entry.instruction.clone()),
+                ("status", entry.row["status"].as_str().unwrap_or_default().to_owned()),
+            ],
+        ))
+    }
     pub fn selected_scene_name(&self) -> Option<String> {
         let s = self.borrow()?;
         let entry = s.entry().ok()?;

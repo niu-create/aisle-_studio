@@ -832,9 +832,9 @@ impl TaskBinding {
             dorobot_studio_core::i18n::tr("Enter a task instruction to bind this scene.")
         } else if self.robot == Some(Robot::Nano) && self.pickup.is_some() && self.placement.is_none() {
             if dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese {
-                "点击「使用此任务」，再到运行页选择左臂或右臂试抓并保持。"
+                "点击「使用此任务」并准备控制器，再到「运行 → 仿真」开始。"
             } else {
-                "The right arm will lift and hold the box. Bind this task, then choose Run bound scene grasp."
+                "Bind this task and prepare a controller, then start it in Run → Simulation."
             }.into()
         } else if targeted {
             dorobot_studio_core::i18n::tr(

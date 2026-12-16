@@ -169,6 +169,24 @@ impl Replay {
             .flatten()
             .map(|v| v["step"].as_u64().context("Missing sample time"))
             .collect::<Result<Vec<_>>>()?;
+        if let Some(ticks) = rec
+            .get("video_steps")
+            .filter(|_| native_frames.is_some_and(|n| n > 0))
+        {
+            let recorded = ticks.as_array().context("Missing video tick index")?;
+            anyhow::ensure!(
+                Some(recorded.len() as u64) == native_frames,
+                "Video tick count differs from recorded frames"
+            );
+            steps = recorded
+                .iter()
+                .map(|v| v.as_u64().context("Invalid video tick"))
+                .collect::<Result<_>>()?;
+            anyhow::ensure!(
+                steps.windows(2).all(|t| t[0] <= t[1]),
+                "Video ticks are out of order"
+            );
+        }
         let cameras: Vec<String> = rec["cameras"]
             .as_array()
             .into_iter()
@@ -269,17 +287,22 @@ impl Replay {
             "No recorded RGB at this position"
         );
         let root = self.dir.join("camera");
-        let root = if camera == "operator" {
-            root
+        let (root, frame_idx) = if camera == "operator" {
+            let mapped = if self.camera_frames > 0 && self.steps.len() > 1 {
+                (index * (self.camera_frames - 1)) / (self.steps.len() - 1)
+            } else {
+                index.min(self.camera_frames.saturating_sub(1))
+            };
+            (root, mapped)
         } else {
-            root.join(camera)
+            (root.join(camera), index)
         };
-        let frame = root.join(format!("{index:04}.png"));
+        let frame = root.join(format!("{frame_idx:04}.png"));
         let frame = if frame.is_file() {
             frame
         } else {
             // The native engine numbers its frames with six digits.
-            root.join(format!("{index:06}.png"))
+            root.join(format!("{frame_idx:06}.png"))
         };
         Ok(image::open(frame)?.into_rgb8())
     }
@@ -308,6 +331,54 @@ impl Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires recorded Metal simulation trials"]
+    fn replay_audit_recorded_recipes() {
+        let batch = PathBuf::from(
+            std::env::var_os("DOROBOT_KEEP_VIDEO_AUDIT").expect("video audit directory"),
+        );
+        for id in [
+            "joint_nano",
+            "joint_g1",
+            "visual_approach",
+            "pickup",
+            "pickup_rgb",
+            "g1_standing",
+            "g1_impact",
+        ] {
+            let dir = batch.join(id);
+            let rec = read(&dir.join("recording.json")).unwrap();
+            let entry = Entry {
+                batch: batch.clone(),
+                batch_name: String::new(),
+                scene_name: String::new(),
+                instruction: String::new(),
+                row: json!({"run_id":id,"robot":rec["robot"]}),
+                notes: Value::Null,
+            };
+            let mut clip = Replay::open(&entry).unwrap();
+            assert_eq!(clip.steps.len(), clip.camera_frames, "{id}");
+            assert_eq!(
+                serde_json::json!(clip.steps),
+                rec["video_steps"],
+                "{id} tick index"
+            );
+            for (i, &tick) in clip.steps.clone().iter().enumerate() {
+                let scrubbed = clip.rgb(i, "operator").unwrap();
+                let expected = image::open(dir.join(format!("camera/{i:06}.png")))
+                    .unwrap()
+                    .into_rgb8();
+                assert_eq!(scrubbed.dimensions(), (640, 400), "{id} frame {i}");
+                assert!(
+                    scrubbed.as_raw() == expected.as_raw(),
+                    "{id} returned a different image at frame {i}"
+                );
+                clip.trace_at(tick).unwrap();
+            }
+            println!("{id}: {} frames decoded", clip.steps.len());
+        }
+    }
 
     fn write(path: &Path, value: Value) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();

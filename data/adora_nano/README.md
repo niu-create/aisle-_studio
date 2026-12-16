@@ -1,7 +1,7 @@
 # Adora Nano model snapshot
 
 This directory contains the local CAD revision used by DoRobot Studio. It is
-self-contained: `adora_nano.urdf`, `adora_nano_floating.xml`, and `meshes/` use
+self-contained: `adora_nano.urdf`, and `meshes/` use
 relative paths. No symlink or sibling checkout is required.
 
 The model is based on [DoraCN/AdoraNano](https://github.com/DoraCN/AdoraNano)

@@ -1,0 +1,6 @@
+# Ignore per-round scratch runs and bulk camera PNG dumps; keep frozen skill packages + keyframes
+runs/
+skills/*/camera/
+__pycache__/
+*.pyc
+videos/*.mp4

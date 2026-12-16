@@ -9,7 +9,7 @@ description: "在 3.8 × 2.8 米房间内为 Nano 右臂生成白块在先、黑
 
 ## 输入和运行
 
-在解压后的技能目录执行 `python runtime/skill.py example-request.json`。原点位直接查表。新点位需 Python 3.12 和 `python -m pip install -r requirements.txt`，工具会调用随包提供的 MuJoCo 求解器代码重新验证。依赖已安装时可以离线工作。
+在解压后的技能目录执行 `python runtime/skill.py example-request.json`。原点位直接查表。新点位需 Python 3.12 和 `python -m pip install -r requirements.txt`，工具会调用随包提供的 Nexus3D CPU（随包程序仅适用于相同操作系统和架构） 求解器代码重新验证。依赖已安装时可以离线工作。
 
 Octos 按接收端的 profile 安装本目录，调用工具 `nano_pair_transfer`。它通过标准输入接收与示例相同的 JSON。返回的 output 是 JSON 字符串，解析后查看 status 和 plan。在 Windows 上导出的包使用 main.cmd，在 Linux 上导出的包使用 main。跨平台可直接通过 Python 运行 runtime/skill.py。安装前核对接收端的 Python 环境。
 

@@ -1,9 +1,7 @@
-"""Generate diverse teacher demonstrations and evaluate a learned Nano left-arm skill in MuJoCo."""
+"""Generate diverse teacher demonstrations and evaluate a learned Nano left-arm skill in Nexus3D."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
-import contextlib
 import hashlib
-import io
 import json
 from pathlib import Path
 
@@ -48,20 +46,16 @@ def trial(args):
     key = hashlib.sha256((out / "scene.json").read_bytes()).hexdigest()
     try:
         scene = GraspScene(out / "scene.json")
-        plan_record = []
-        def planner(m, pick, goal, arm):
-            if policy is None:
-                steps = sim.plan(m, pick, goal, arm)
-            else:
-                from nano_position_skill import predict
-                steps = [(p["phase"], np.array(p["q_rad"]), p["duration_s"])
-                         for p in predict(policy, pick, goal)["stages"] if p["phase"] != "folded"]
-            plan_record.extend(dict(phase=n, q_rad=q.tolist(), duration_s=s) for n,q,s in steps)
-            return steps
-        with contextlib.redirect_stdout(io.StringIO()):
-            result = sim.run(MODEL, out, False, scene, "left", planner=planner, package=False)
+        planned = None
+        if policy is not None:
+            from nano_position_skill import predict
+            planned = {p["phase"]: (p["q_rad"],p["duration_s"])
+                       for p in predict(policy, scene.pick, scene.place)["stages"] if p["phase"] != "folded"}
+        result = sim.run(MODEL, out, False, scene, "left", planned=planned)
         if result["task_success"] and policy is None:
-            plan_record[0]["duration_s"] = 2.2
+            task = json.loads((out/"task.json").read_bytes())
+            plan_record = [dict(phase=s["phase"], q_rad=s["simulation_reference_q_rad"],
+                                duration_s=s["duration_s"]) for s in task["stages"]]
             save(out / "demo.json", dict(scene_hash=key, pick_m=scene.pick.tolist(),
                  goal_m=scene.place.tolist(), stages=plan_record))
         return dict(id=idx, scene_hash=key, success=result["task_success"],

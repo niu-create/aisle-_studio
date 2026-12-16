@@ -1,0 +1,56 @@
+{
+  "id": "04_blind_rotated_table",
+  "title": "Pure-RGB Blind Pick-and-Place onto a Rotated Wood Table (12 deg)",
+  "outer_agent": "antigravity",
+  "passed": true,
+  "solved_on_round": 12,
+  "sim_time_s": 48.509998915717006,
+  "wall_time_s": 309.9,
+  "ticks": 4851,
+  "video_frames": 242,
+  "dora_nodes": [
+    "arena_node",
+    "perception_node",
+    "motion_node",
+    "skill_node"
+  ],
+  "checks": [
+    {
+      "detail": "'Red Cube' on 'Wood Table'=true (xyz=[0.025,0.770,0.459], top_z=0.440), peak_lift=0.669m (req>=0.15)",
+      "measured": {
+        "lift_m": 0.66863077506423,
+        "on_surface": true,
+        "peak_z_m": 0.688193142414093,
+        "xyz_m": [
+          0.02541888691484928,
+          0.7704141139984131,
+          0.45949429273605347
+        ]
+      },
+      "name": "red_cube_on_rotated_table",
+      "passed": true,
+      "type": "object_on_surface"
+    },
+    {
+      "detail": "0 forbidden static obstacle contacts",
+      "measured": {
+        "all_contacts": {},
+        "forbidden_contacts": {}
+      },
+      "name": "zero_table_contacts",
+      "passed": true,
+      "type": "zero_contacts"
+    },
+    {
+      "detail": "wheel_guard ok=true, tilt_deg=0.12",
+      "measured": {
+        "ok": true,
+        "supported_ticks": 899,
+        "tilt_deg": 0.1187081134604481
+      },
+      "name": "upright_supported",
+      "passed": true,
+      "type": "wheel_guard_ok"
+    }
+  ]
+}

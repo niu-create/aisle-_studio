@@ -1,0 +1,47 @@
+nodes:
+  - id: arena_node
+    path: /Users/yuechen/miniconda3/bin/python
+    args: /Users/yuechen/home/aisle-studio/tools/dora_skill_factory/nodes/arena_node.py
+    env:
+      ARENA_URL: "http://127.0.0.1:8766"
+      PYTHONUNBUFFERED: "1"
+    inputs:
+      arena_req: motion_node/arena_req
+    outputs:
+      - arena_res
+
+  - id: perception_node
+    path: /Users/yuechen/miniconda3/bin/python
+    args: /Users/yuechen/home/aisle-studio/tools/dora_skill_factory/nodes/perception_node.py
+    env:
+      ARENA_URL: "http://127.0.0.1:8766"
+      PYTHONUNBUFFERED: "1"
+    inputs:
+      perceive_req: skill_node/perceive_req
+    outputs:
+      - perceive_res
+
+  - id: motion_node
+    path: /Users/yuechen/miniconda3/bin/python
+    args: /Users/yuechen/home/aisle-studio/tools/dora_skill_factory/nodes/motion_node.py
+    env:
+      PYTHONUNBUFFERED: "1"
+    inputs:
+      motion_req: skill_node/motion_req
+      arena_res: arena_node/arena_res
+    outputs:
+      - arena_req
+      - motion_res
+
+  - id: skill_node
+    path: /Users/yuechen/miniconda3/bin/python
+    args: /Users/yuechen/home/aisle-studio/tools/dora_skill_factory/skills/04_blind_rotated_table/skill_node.py
+    env:
+      DORA_NODES_DIR: "/Users/yuechen/home/aisle-studio/tools/dora_skill_factory/nodes"
+      PYTHONUNBUFFERED: "1"
+    inputs:
+      perceive_res: perception_node/perceive_res
+      motion_res: motion_node/motion_res
+    outputs:
+      - perceive_req
+      - motion_req

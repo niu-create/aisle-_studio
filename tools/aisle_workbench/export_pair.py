@@ -190,11 +190,19 @@ def export_pair(trial,out,include_refs=True):
         shutil.copyfile(HERE/('dual_skill.py' if dual else 'pair_skill.py'),runtime/'skill.py')
         if dual:
             shutil.copyfile(HERE/'mobile_room/dual_transfer.py',runtime/'dual_transfer.py')
-        for f in ('nano_grasp_scene.py','mobile_room/full_transfer.py','mobile_room/room_transfer.py'):
+        for f in ('nano_grasp_scene.py','mobile_room/nexus_grasp.py','mobile_room/navigation.py','mobile_room/room_transfer.py'):
             shutil.copyfile(HERE/f,runtime/Path(f).name)
+        import sys
+        sys.path.insert(0,str(HERE/'mobile_room'))
+        try:
+            from nexus_grasp import worker
+            binary=worker()
+            shutil.copy2(binary,runtime/binary.name)
+        finally:
+            sys.path.pop(0)
         model=HERE.parents[1]/'data/adora_nano'
         shutil.copytree(model/'meshes/collision',root/'model/meshes/collision')
-        for f in ('adora_nano.urdf','adora_nano_floating.xml','provenance.json','README.md'):
+        for f in ('adora_nano.urdf','provenance.json','README.md'):
             shutil.copyfile(model/f,root/'model'/f)
         for f in ('mission.json','scene-task.json'):
             shutil.copyfile(trial/f,root/f)
@@ -203,7 +211,7 @@ def export_pair(trial,out,include_refs=True):
             mission['stack']=first['stack']
             save(root/'mission.json',mission)
         shutil.copyfile(HERE/('dual_skill.md' if dual else 'stack_skill.md' if stack else 'pair_skill.md'),root/'SKILL.md')
-        (root/'requirements.txt').write_text('mujoco==3.17.0\nnumpy==2.5.5\nscipy==1.18.1\nopencv-python-headless>=4.9\n')
+        (root/'requirements.txt').write_text('numpy>=1.26\nscipy>=1.11\n')
         if os.name=="nt":
             (root/'main.cmd').write_bytes(b'@echo off\r\npython -I "%~dp0runtime\\skill.py" --octos\r\n')
         else:

@@ -15,16 +15,23 @@
 //!
 //! Real backends replace mock ones one screen at a time; the UI does not change.
 
+pub mod aisle;
+pub mod asset_suggestions;
 pub mod capture;
+pub mod dora_factory;
+pub mod experiment_replay;
 pub mod files;
 pub mod live;
 pub mod mock;
 pub mod nexus;
-pub mod aisle;
-pub mod experiment_replay;
+mod observation;
+pub mod qualification;
 pub mod scene;
+pub mod scene_composition;
+pub mod spec_catalog;
 pub mod supported;
 pub mod telemetry;
+pub mod trial_revision;
 pub mod workflow;
 
 use std::collections::BTreeMap;

@@ -1,0 +1,58 @@
+{
+  "id": "01_slalom_inspect",
+  "title": "Multi-Obstacle Slalom Navigation & Yellow Beacon Inspection",
+  "passed": true,
+  "solved_on_round": 3,
+  "sim_time_s": 48.239998921751976,
+  "wall_time_s": 203.59,
+  "ticks": 4824,
+  "video_frames": 240,
+  "dora_nodes": [
+    "arena_node",
+    "perception_node",
+    "motion_node",
+    "skill_node"
+  ],
+  "checks": [
+    {
+      "detail": "robot->'Yellow Beacon' dist=0.428m (req [0.25,0.58]), bearing=3.4deg (req <= Some(25.0))",
+      "measured": {
+        "bearing_deg": 3.448757027210928,
+        "dist_m": 0.4282826465338036,
+        "object_xyz": [
+          1.62,
+          0.25,
+          0.09
+        ],
+        "robot_xy": [
+          1.4084770679473877,
+          -0.1224031075835228
+        ]
+      },
+      "name": "inspect_yellow_beacon",
+      "passed": true,
+      "type": "robot_near_object"
+    },
+    {
+      "detail": "0 forbidden static obstacle contacts",
+      "measured": {
+        "all_contacts": {},
+        "forbidden_contacts": {}
+      },
+      "name": "zero_wall_contacts",
+      "passed": true,
+      "type": "zero_contacts"
+    },
+    {
+      "detail": "wheel_guard ok=true, tilt_deg=0.23",
+      "measured": {
+        "ok": true,
+        "supported_ticks": 885,
+        "tilt_deg": 0.22668230764917027
+      },
+      "name": "upright_supported",
+      "passed": true,
+      "type": "wheel_guard_ok"
+    }
+  ]
+}

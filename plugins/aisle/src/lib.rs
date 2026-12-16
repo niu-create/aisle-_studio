@@ -18,21 +18,18 @@ use std::path::PathBuf;
 mod capabilities;
 mod controls;
 mod device_panel;
-impl Panel {
-    fn sync_grasp_mode(&self, cx: &mut Cx, w: &Workbench, visible: bool) {
-        let control = self.root.button(cx, ids!(grasp_mode));
-        self.root.widget(cx, ids!(grasp_mode)).set_visible(cx, visible && w.robot == Robot::Nano);
-        control.set_enabled(cx, !w.busy());
-        let chinese = dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese;
-        control.set_text(cx, match (chinese, w.mobile_grasp) {
-            (true, None) => "模式 · 关节测试", (true, Some(false)) => "模式 · 原地夹取", (true, Some(true)) => "模式 · 移动夹取",
-            (false, None) => "Mode · controller", (false, Some(false)) => "Mode · stationary pick", (false, Some(true)) => "Mode · mobile pick",
-        });
-    }
-}
+mod dora_factory;
 fn fixed_grasp_summary(result: &serde_json::Value, lang: dorobot_studio_core::i18n::Language) -> String {
     if matches!(result["kind"].as_str(), Some("nano-room-mobile-pick" | "nano-room-stationary-pick")) {
         if let Some(err) = result["error"].as_str() { return err.to_owned(); }
+        if result["task_mode"] == "cylinder_into_box" {
+            let mm = result["placements"][0]["error_m"].as_f64().unwrap_or_default() * 1000.;
+            let sec = result["placements"][0]["stable_steps"].as_f64().unwrap_or_default() * result["step_s"].as_f64().unwrap_or_default();
+            let inside = result["inside"] == true;
+            return if lang == dorobot_studio_core::i18n::Language::Chinese {
+                format!("Nexus3D · 圆柱{} · 距盒中心 {mm:.1} 毫米 · 松爪后稳定 {sec:.2} 秒", if inside {"在盒内"} else {"未入盒"})
+            } else { format!("Nexus3D · cylinder inside box {inside} · offset {mm:.1} mm · stable {sec:.2} s") };
+        }
         if result["task_mode"] == "dual_transfer" {
             let zh = lang == dorobot_studio_core::i18n::Language::Chinese;
             let overlap = result["dual_hold_s"].as_f64().unwrap_or_default();
@@ -97,13 +94,14 @@ fn fixed_grasp_summary(result: &serde_json::Value, lang: dorobot_studio_core::i1
     }
     let held = result["max_continuous_hold_s"].as_f64().unwrap_or_default();
     let error_mm = 1000.0 * result["placement_error_m"].as_f64().unwrap_or_default();
+    let engine = result["engine"].as_str().unwrap_or("—");
     let passed = result["task_success"] == true;
     if lang == dorobot_studio_core::i18n::Language::Chinese {
         let next = if passed { "打开运行目录，分享 handoff.zip" } else { "打开运行目录，在 result.json 中查看未通过的判据" };
-        format!("Nano 右臂 · 固定方块抓放 · MuJoCo\n双指夹持离台 {held:.2} 秒 · 落点误差 {error_mm:.1} 毫米\n{next}")
+        format!("Nano 右臂 · 固定方块抓放 · {engine}\n双指夹持离台 {held:.2} 秒 · 落点误差 {error_mm:.1} 毫米\n{next}")
     } else {
         let next = if passed { "Open the run folder to share handoff.zip" } else { "Inspect failed checks in result.json" };
-        format!("Nano right arm · fixed cube transfer · MuJoCo\nUnsupported two-finger lift {held:.2} s · placement error {error_mm:.1} mm\n{next}")
+        format!("Nano right arm · fixed cube transfer · {engine}\nUnsupported two-finger lift {held:.2} s · placement error {error_mm:.1} mm\n{next}")
     }
 }
 mod evidence_panel;
@@ -123,6 +121,7 @@ mod workspace_panels;
 use capabilities::{registered_worker_aliases, RobotCapabilities};
 use replay_scrubber::{ReplayCursor, ReplayScrubberAction, ReplayScrubberWidgetRefExt};
 use trial_evidence::TrialEvidenceWidgetRefExt;
+use dora_factory::DoraFactoryPaneWidgetRefExt;
 use experiment::ExperimentPaneWidgetRefExt;
 use scene_editor::SceneEditorPaneWidgetRefExt;
 use task_binding::TaskBindingWidgetRefExt;
@@ -177,9 +176,10 @@ impl StudioPlugin for AislePlugin {
         task_binding::script_mod(vm);
         experiment::script_mod(vm);
         replay_scrubber::script_mod(vm);
+        dora_factory::script_mod(vm);
+        octos_chat::script_mod(vm);
         trial_evidence::script_mod(vm);
         script_mod(vm);
-        octos_chat::script_mod(vm);
     }
     fn create(&self, panel: &str, vm: &mut ScriptVm) -> Result<Box<dyn PluginPanel>, String> {
         if panel == "aisle_octos" {
@@ -213,6 +213,7 @@ impl StudioPlugin for AislePlugin {
             run_history: evidence_history::History::default(),
             robot_mode: RobotMode::Model,
             experiment_open:false,
+            dora_factory_open:false,
             trial_catalog_open:false,
             run_replay: ReplayCursor::default(),
             run_replay_key: None,
@@ -438,7 +439,6 @@ script_mod! {
     mod.widgets.AisleTask=Page{
         sub_bar := SubHeaderBar{draw_bg +:{light:mod.widgets.ux.LIGHT}
             ModeBar{select_scene := Mode{text:"Scene binding"} task_controller := Mode{text:"Controller"} skill_mode := Mode{text:"Skill library"}}
-            grasp_mode := SubTool{text:"Stationary pick"}
             task_heading := InlineHeading{text:"Robot task"}
             next_run := SubPrimary{visible:true text:"Open Run"}
         }
@@ -659,24 +659,15 @@ script_mod! {
     }
     mod.widgets.AisleRun=Page{
         sub_bar := SubHeaderBar{draw_bg +:{light:mod.widgets.ux.LIGHT}
-            ModeBar{local_run := Mode{text:"Simulation"} experiment_mode := Mode{text:"Experiments"}}
+            ModeBar{local_run := Mode{text:"Simulation"} experiment_mode := Mode{text:"Experiments"} dora_mode := Mode{text:"Dora Skill Factory"}}
             run_heading := InlineHeading{text:"Live simulation"}
-            entrance_demo := mod.widgets.ux.PrimaryButton{text:"Entry pick demo"}
-            grasp_mode := SubTool{text:"Stationary pick"}
-            scene_left_grasp := SubTool{text:"Left arm · scene grasp"}
-            scene_right_grasp := SubTool{text:"Run scene grasp"}
-            fixed_right_grasp := SubTool{text:"Right-arm fixed workcell"}
             workers := SubTool{text:"Remote worker"}
         }
         context_label := Section{visible:false}
         PageBody{
         experiment_pane := ExperimentPane{visible:false}
+        dora_factory_pane := DoraFactoryPane{visible:false}
         normal_run := View{width:Fill height:Fill flow:Down spacing:10
-                    grasp_bar := Bar{
-                        grasp_video := mod.widgets.ux.ToolButton{width:Fit height:32 min_height:32 text:"Grasp 3D · All"}
-                        dual_demo := mod.widgets.ux.ToolButton{width:Fit height:32 min_height:32 text:"Dual arms + Skill"}
-                        pair_demo := mod.widgets.ux.ToolButton{width:Fit height:32 min_height:32 text:"White → black"}
-                    }
         empty_run := Card{visible:false width:Fill height:Fit spacing:10 padding:18
             FormTitle{text:"Pre-Flight Readiness Checklist"}
             ready_row_robot := ReadyRow{
@@ -724,6 +715,7 @@ script_mod! {
             }
             inspector := Card{width:308 height:Fill padding:0
                 run_inspector_scroll := ScrollYView{width:Fill height:Fill flow:Down padding:14 spacing:8
+                    run_status := Body{width:Fill max_lines:5}
                     measure_label := Section{}
                     detail := Body{max_lines:14}
                     Section{text:"Live view cadence"}
@@ -933,6 +925,7 @@ struct Panel {
     workers_loaded: bool,
     run_history: evidence_history::History,
     experiment_open:bool,
+    dora_factory_open:bool,
     trial_catalog_open:bool,
     run_replay: ReplayCursor,
     run_replay_key: Option<(Option<PathBuf>, usize)>,
@@ -1436,17 +1429,26 @@ impl PluginPanel for Panel {
             }
         }
         if self.page == "aisle_run" {
+            if self.root.button(cx, ids!(dora_mode)).clicked(actions) {
+                self.dora_factory_open = true;
+                self.experiment_open = false;
+                self.root.redraw(cx);
+                return true;
+            }
             if self.root.button(cx, ids!(experiment_mode)).clicked(actions) {
                 self.experiment_open = true;
+                self.dora_factory_open = false;
                 self.root.redraw(cx);
                 return true;
             }
             if self.root.button(cx, ids!(local_run)).clicked(actions) {
                 self.experiment_open = false;
+                self.dora_factory_open = false;
                 self.root.redraw(cx);
             }
             if self.root.button(cx, ids!(workers)).clicked(actions) {
                 self.experiment_open = false;
+                self.dora_factory_open = false;
                 let open = b.aisle().is_some_and(|w| !w.workers_open);
                 b.dispatch(Intent::Aisle(Action::Workers(open)));
                 self.root.redraw(cx);
@@ -1661,15 +1663,7 @@ impl PluginPanel for Panel {
             (ids!(newer_job), Action::Worker(WorkerAction::Next)),
             (ids!(cancel_job), Action::Worker(WorkerAction::Cancel)),
             (ids!(fetch_job), Action::Worker(WorkerAction::Fetch)),
-            (ids!(entrance_demo), Action::EntranceDemo),
-            (ids!(dual_demo), Action::DualTransfer),
-            (ids!(pair_demo), Action::PairDemo),
-            (ids!(grasp_video), Action::CycleGraspVideo),
-            (ids!(grasp_mode), Action::ToggleMobileGrasp),
             (ids!(start_run), Action::Run),
-            (ids!(scene_left_grasp), Action::SceneLeftGrasp),
-            (ids!(scene_right_grasp), Action::SceneRightGrasp),
-            (ids!(fixed_right_grasp), Action::FixedRightGrasp),
             (ids!(stop_run), Action::Stop),
             (ids!(folder), Action::Open),
             (ids!(export), Action::Export),

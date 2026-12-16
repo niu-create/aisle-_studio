@@ -17,6 +17,16 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub mod evidence_json;
+pub mod g1_standing;
+pub mod kinematics;
+pub mod navigation;
+pub mod pickup;
+mod renderer;
+pub mod sim_server;
+pub mod trainers;
+pub mod vision;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct JointLimitSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,6 +59,8 @@ pub struct SceneInspection {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NativeController {
+    #[serde(default = "default_controller_kind")]
+    pub kind: String,
     pub joint: String,
     pub delta_rad: f64,
     pub robot: String,
@@ -61,8 +73,16 @@ pub struct NativeController {
     pub kd: f32,
     #[serde(default = "default_steps")]
     pub steps: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_objects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_surfaces: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_rationale: Option<String>,
+}
+
+fn default_controller_kind() -> String {
+    "joint-inspection".to_owned()
 }
 
 fn default_kp() -> f32 {
@@ -377,6 +397,10 @@ pub fn default_joint_for_robot(robot: &str) -> &'static str {
     }
 }
 
+pub fn sha256_bytes(bytes: &[u8]) -> String {
+    hex_lower(&Sha256::digest(bytes))
+}
+
 pub fn sha256_file(path: &Path) -> io::Result<String> {
     let bytes = fs::read(path)?;
     Ok(hex_lower(&Sha256::digest(&bytes)))
@@ -519,6 +543,7 @@ pub fn prepare_controller(
         default_kp()
     };
     let controller = NativeController {
+        kind: default_controller_kind(),
         joint: desired_joint.to_owned(),
         delta_rad: delta,
         robot: robot.to_owned(),
@@ -528,9 +553,175 @@ pub fn prepare_controller(
         kp: kp.unwrap_or(default_gain),
         kd: kd.unwrap_or_else(default_kd),
         steps: default_steps(),
+        target_objects: Vec::new(),
+        target_surfaces: Vec::new(),
         agent_rationale: rationale,
     };
     let val = serde_json::to_value(&controller).map_err(io::Error::other)?;
+    atomic_write_json(&out_dir.join("controller.json"), &val)?;
+    Ok(controller)
+}
+
+/// Prepares a pure-Rust floating-base multi-cube pick-and-place (`table-transfer`) controller.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_pickup_controller(
+    robot: &str,
+    urdf_path: &Path,
+    task: &str,
+    provider: &str,
+    out_dir: &Path,
+    target_objects: Vec<String>,
+    target_surfaces: Vec<String>,
+    rationale: Option<String>,
+) -> io::Result<NativeController> {
+    let scene = inspect_urdf(robot, urdf_path, out_dir)?;
+    let controller = NativeController {
+        kind: "table-transfer".to_owned(),
+        joint: default_joint_for_robot(robot).to_owned(),
+        delta_rad: target_objects.len().max(1) as f64,
+        robot: robot.to_owned(),
+        task: task.to_owned(),
+        provider: provider.to_owned(),
+        model_hash: scene.model_hash,
+        kp: 18.0,
+        kd: 0.55,
+        steps: 1600,
+        target_objects,
+        target_surfaces,
+        agent_rationale: rationale,
+    };
+    let val = serde_json::to_value(&controller).map_err(io::Error::other)?;
+    atomic_write_json(&out_dir.join("controller.json"), &val)?;
+    Ok(controller)
+}
+
+/// Detects whether a Nano task instruction requests pure-RGB `visual-approach` (approach a named
+/// colored cube without picking/placing it onto a table).
+pub fn is_visual_approach_task_text(task: &str) -> bool {
+    let lower = task.to_lowercase();
+    let asks_approach = lower.contains("visual-approach")
+        || lower.contains("visual approach")
+        || lower.contains("approach")
+        || lower.contains("drive to")
+        || lower.contains("standoff");
+    let mentions_cube_color = lower.contains("red") || lower.contains("green") || lower.contains("blue");
+    asks_approach && mentions_cube_color && !pickup::is_pickup_task_text(task)
+}
+
+/// Detects whether a G1 task instruction requests floating-base `standing-inspection`.
+pub fn is_standing_inspection_task_text(task: &str) -> bool {
+    let lower = task.to_lowercase();
+    lower.contains("standing-inspection")
+        || lower.contains("standing inspection")
+        || lower.contains("standing reach")
+        || lower.contains("while standing")
+        || lower.contains("free pelvis")
+        || lower.contains("on both feet")
+        || lower.contains("foot-supported")
+        || lower.contains("impact recovery")
+        || lower.contains("balance")
+}
+
+/// Prepares a pure-Rust Nano pure-RGB `visual-approach` controller.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_visual_approach_controller(
+    robot: &str,
+    urdf_path: &Path,
+    task: &str,
+    provider: &str,
+    out_dir: &Path,
+    color: Option<&str>,
+    standoff_m: Option<f64>,
+    rationale: Option<String>,
+) -> io::Result<NativeController> {
+    let scene = inspect_urdf(robot, urdf_path, out_dir)?;
+    let lower = task.to_lowercase();
+    let chosen_color = color
+        .map(str::to_lowercase)
+        .filter(|c| matches!(c.as_str(), "red" | "green" | "blue"))
+        .unwrap_or_else(|| {
+            if lower.contains("green") {
+                "green".into()
+            } else if lower.contains("blue") {
+                "blue".into()
+            } else {
+                "red".into()
+            }
+        });
+    let chosen_standoff = standoff_m.unwrap_or(0.45).clamp(0.40, 0.55);
+    let controller = NativeController {
+        kind: "visual-approach".to_owned(),
+        joint: default_joint_for_robot(robot).to_owned(),
+        delta_rad: chosen_standoff,
+        robot: robot.to_owned(),
+        task: task.to_owned(),
+        provider: provider.to_owned(),
+        model_hash: scene.model_hash,
+        kp: 18.0,
+        kd: 0.55,
+        steps: 900,
+        target_objects: vec![format!("{chosen_color} cube")],
+        target_surfaces: Vec::new(),
+        agent_rationale: rationale,
+    };
+    let mut val = serde_json::to_value(&controller).map_err(io::Error::other)?;
+    val["color"] = json!(chosen_color);
+    val["standoff_m"] = json!(chosen_standoff);
+    atomic_write_json(&out_dir.join("controller.json"), &val)?;
+    Ok(controller)
+}
+
+/// Prepares a pure-Rust floating-base G1 `standing-inspection` controller.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_standing_inspection_controller(
+    robot: &str,
+    urdf_path: &Path,
+    task: &str,
+    provider: &str,
+    out_dir: &Path,
+    custom_joint: Option<&str>,
+    custom_delta: Option<f64>,
+    trunk_pitch_rad: Option<f64>,
+    trunk_yaw_rad: Option<f64>,
+    rationale: Option<String>,
+) -> io::Result<NativeController> {
+    let scene = inspect_urdf(robot, urdf_path, out_dir)?;
+    let desired_joint = custom_joint
+        .filter(|name| scene.joints.iter().any(|j| j.name == *name))
+        .unwrap_or_else(|| default_joint_for_robot(robot));
+    let mut delta = custom_delta.unwrap_or_else(|| {
+        if asks_for_negative_motion(task) {
+            -0.10
+        } else {
+            0.10
+        }
+    });
+    if delta.abs() < 0.03 {
+        delta = if delta < 0.0 { -0.10 } else { 0.10 };
+    }
+    delta = delta.clamp(-0.15, 0.15);
+    let controller = NativeController {
+        kind: "standing-inspection".to_owned(),
+        joint: desired_joint.to_owned(),
+        delta_rad: delta,
+        robot: robot.to_owned(),
+        task: task.to_owned(),
+        provider: provider.to_owned(),
+        model_hash: scene.model_hash,
+        kp: 26.0,
+        kd: 0.45,
+        steps: 2000,
+        target_objects: Vec::new(),
+        target_surfaces: Vec::new(),
+        agent_rationale: rationale,
+    };
+    let mut val = serde_json::to_value(&controller).map_err(io::Error::other)?;
+    if let Some(p) = trunk_pitch_rad.filter(|v| v.is_finite() && *v != 0.0) {
+        val["trunk_pitch_rad"] = json!(p);
+    }
+    if let Some(y) = trunk_yaw_rad.filter(|v| v.is_finite() && *v != 0.0) {
+        val["trunk_yaw_rad"] = json!(y);
+    }
     atomic_write_json(&out_dir.join("controller.json"), &val)?;
     Ok(controller)
 }
@@ -611,6 +802,26 @@ fn load_environment(req: &NativeSimRequest) -> io::Result<(NexusEnvironment, &'s
     let doc = serde_json::from_str::<Value>(&raw).map_err(|e| unreadable(e.to_string()))?;
     env.objects = bound_scene_objects(&doc, env.friction);
     Ok((env, "bound_scene"))
+}
+
+/// Loads a `NexusEnvironment` from either a direct `nexus-env.json` file or an AISLE Studio
+/// saved scene / bound-task document.
+pub fn load_scene_environment(path: &Path) -> io::Result<NexusEnvironment> {
+    let raw = fs::read_to_string(path)?;
+    if let Ok(env) = serde_json::from_str::<NexusEnvironment>(&raw) {
+        if !env.objects.is_empty() {
+            return Ok(env);
+        }
+    }
+    let doc: Value = serde_json::from_str(&raw)
+        .map_err(|e| io::Error::other(format!("Invalid scene JSON {}: {e}", path.display())))?;
+    let mut env = NexusEnvironment {
+        gravity_z: -9.81,
+        friction: default_friction(),
+        objects: Vec::new(),
+    };
+    env.objects = bound_scene_objects(&doc, env.friction);
+    Ok(env)
 }
 
 /// Simulation objects of a bound task document (`scene.instances` + pinned `assets`), sized and
@@ -1033,16 +1244,13 @@ pub fn sample_trial_layout(task: Option<&Value>, configuration: &Value, seed: u6
     }))
 }
 
-/// Keep sub-centimetre authored objects while guarding degenerate proxy geometry.
-pub const MIN_ENV_OBJECT_EXTENT_M: f64 = 0.00001;
-
 fn extract_asset_dims(a: &Value) -> Option<[f64; 3]> {
     if let Some(d) = a.get("dimensions_m").and_then(Value::as_array) {
         if d.len() >= 3 {
             return Some([
-                d[0].as_f64().unwrap_or(0.2).max(MIN_ENV_OBJECT_EXTENT_M),
-                d[1].as_f64().unwrap_or(0.2).max(MIN_ENV_OBJECT_EXTENT_M),
-                d[2].as_f64().unwrap_or(0.2).max(MIN_ENV_OBJECT_EXTENT_M),
+                d[0].as_f64().unwrap_or(0.2).max(0.02),
+                d[1].as_f64().unwrap_or(0.2).max(0.02),
+                d[2].as_f64().unwrap_or(0.2).max(0.02),
             ]);
         }
     }
@@ -1067,9 +1275,9 @@ fn extract_asset_dims(a: &Value) -> Option<[f64; 3]> {
         }
         if lo.iter().all(|v| v.is_finite()) && hi.iter().all(|v| v.is_finite()) {
             return Some([
-                (hi[0] - lo[0]).max(MIN_ENV_OBJECT_EXTENT_M),
-                (hi[1] - lo[1]).max(MIN_ENV_OBJECT_EXTENT_M),
-                (hi[2] - lo[2]).max(MIN_ENV_OBJECT_EXTENT_M),
+                (hi[0] - lo[0]).max(0.02),
+                (hi[1] - lo[1]).max(0.02),
+                (hi[2] - lo[2]).max(0.02),
             ]);
         }
     }
@@ -1085,7 +1293,7 @@ fn extract_asset_dims(a: &Value) -> Option<[f64; 3]> {
                     Some("in") => 0.0254,
                     _ => 1.0,
                 };
-                out[k] = (value * unit).max(MIN_ENV_OBJECT_EXTENT_M);
+                out[k] = (value * unit).max(0.02);
                 any = true;
             }
         }
@@ -1117,13 +1325,93 @@ fn extract_asset_dims(a: &Value) -> Option<[f64; 3]> {
         }
         if lo.iter().all(|v| v.is_finite()) && hi.iter().all(|v| v.is_finite()) {
             return Some([
-                (hi[0] - lo[0]).max(MIN_ENV_OBJECT_EXTENT_M),
-                (hi[1] - lo[1]).max(MIN_ENV_OBJECT_EXTENT_M),
-                (hi[2] - lo[2]).max(MIN_ENV_OBJECT_EXTENT_M),
+                (hi[0] - lo[0]).max(0.02),
+                (hi[1] - lo[1]).max(0.02),
+                (hi[2] - lo[2]).max(0.02),
             ]);
         }
     }
     None
+}
+
+/// Returns `true` when an environment object is an architectural floor / ground support slab
+/// sitting at or below the ground plane rather than an above-floor obstacle.
+///
+/// Robots standing on a scene's floor slabs (e.g. `Lab floor front left/right` at `z=-0.05..0.00`)
+/// must not be flagged as colliding with an obstacle.
+pub fn is_floor_support_object(obj: &NexusEnvObject, floor_z: f32) -> bool {
+    let dx = obj.dimensions_m[0] as f32;
+    let dy = obj.dimensions_m[1] as f32;
+    let dz = obj.dimensions_m[2] as f32;
+    let z_top = obj.position_m[2] as f32 + dz;
+    // Any broad, flat slab whose top surface sits at or below the ground plane
+    let at_or_below_ground = z_top <= floor_z + 0.02 || z_top <= 0.02;
+    if at_or_below_ground && dz <= 0.30 && dx.min(dy) >= 0.50 {
+        return true;
+    }
+    // Named floor / ground slabs sitting flush with the floor (excluding props like "Red floor cube")
+    let lower = obj.name.to_ascii_lowercase();
+    let named_floor = (lower.contains("floor")
+        || lower.contains("ground")
+        || lower.contains("slab")
+        || obj.name.contains("地板")
+        || obj.name.contains("地面"))
+        && !lower.contains("cube")
+        && !lower.contains("box")
+        && !lower.contains("block");
+    named_floor && dz <= 0.25 && z_top <= floor_z.max(0.0) + 0.03 && dx.min(dy) >= 0.50
+}
+
+fn is_urdf_link_empty(link: &urdf_rs::Link) -> bool {
+    if !link.visual.is_empty() || !link.collision.is_empty() {
+        return false;
+    }
+    let inertia = &link.inertial.inertia;
+    link.inertial.mass.value == 0.0
+        && inertia.ixx == 0.0
+        && inertia.ixy == 0.0
+        && inertia.ixz == 0.0
+        && inertia.iyy == 0.0
+        && inertia.iyz == 0.0
+        && inertia.izz == 0.0
+}
+
+/// Reconstructs the exact `RigidBodyHandle -> body_poses[idx]` slot table that
+/// `nexus_rbd3d::RbdState::from_rapier` builds:
+///   1. First pass over `world.colliders.iter()`: allocates a slot the first time
+///      each parent body handle is visited (or an implicit fixed body for parentless colliders).
+///   2. Second pass over `world.multibody_joints.multibodies()` links: appends any
+///      collider-less multibody links (such as `base_cover`, `left_tool_mount`, `screen_*`).
+pub(crate) fn nexus_body_index_map(
+    colliders: &rp::ColliderSet,
+    multibody_joints: &rp::MultibodyJointSet,
+) -> std::collections::HashMap<rp::RigidBodyHandle, usize> {
+    let mut map = std::collections::HashMap::new();
+    let mut next_idx = 0usize;
+    for (_, co) in colliders.iter() {
+        match co.parent() {
+            Some(h) => {
+                map.entry(h).or_insert_with(|| {
+                    let idx = next_idx;
+                    next_idx += 1;
+                    idx
+                });
+            }
+            None => {
+                next_idx += 1;
+            }
+        }
+    }
+    for mb in multibody_joints.multibodies() {
+        for link in mb.links() {
+            map.entry(link.rigid_body_handle()).or_insert_with(|| {
+                let idx = next_idx;
+                next_idx += 1;
+                idx
+            });
+        }
+    }
+    map
 }
 
 fn point_contacts_env_obj(p: [f32; 3], obj: &NexusEnvObject, margin: f32) -> bool {
@@ -1177,6 +1465,18 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
     let cam_dir = req.out_dir.join("camera");
     if req.record_video {
         fs::create_dir_all(&cam_dir)?;
+        // A shorter repeat in the same output folder must not inherit the previous tail.
+        for entry in fs::read_dir(&cam_dir)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == "png")
+                && path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_digit()))
+            {
+                fs::remove_file(path)?;
+            }
+        }
     } else if cam_dir.exists() {
         let _ = fs::remove_dir_all(&cam_dir);
     }
@@ -1184,9 +1484,55 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
     let scene = inspect_urdf(&req.robot, &req.urdf_path, &req.out_dir)?;
     let ctrl_bytes = fs::read(&req.controller_path)?;
     let controller_hash = hex_lower(&Sha256::digest(&ctrl_bytes));
-    let ctrl: NativeController = serde_json::from_slice(&ctrl_bytes)
+    let mut fields: Value = serde_json::from_slice(&ctrl_bytes)?;
+    // Python transfer plans identify the cubes by color and omit joint-sweep fields.
+    if fields["kind"] == "table-transfer" {
+        let fields = fields
+            .as_object_mut()
+            .expect("table-transfer controller object");
+        fields
+            .entry("joint")
+            .or_insert_with(|| json!(default_joint_for_robot(&req.robot)));
+        fields.entry("delta_rad").or_insert(json!(0.0));
+    }
+    let ctrl: NativeController = serde_json::from_value(fields)
         .map_err(|e| io::Error::other(format!("Invalid controller.json: {e}")))?;
     fs::write(req.out_dir.join("controller.json"), &ctrl_bytes)?;
+
+    let (nexus_env, environment_source) = load_environment(req)?;
+    if ctrl.kind == "table-transfer" && req.robot.eq_ignore_ascii_case("Nano") {
+        return pickup::run_pickup_simulation(
+            req,
+            &scene,
+            &ctrl,
+            &controller_hash,
+            &nexus_env,
+            environment_source,
+            &cam_dir,
+        );
+    }
+    if ctrl.kind == "visual-approach" && req.robot.eq_ignore_ascii_case("Nano") {
+        return sim_server::run_visual_approach_simulation(
+            req,
+            &scene,
+            &ctrl,
+            &controller_hash,
+            &nexus_env,
+            environment_source,
+            &cam_dir,
+        );
+    }
+    if ctrl.kind == "standing-inspection" && req.robot.eq_ignore_ascii_case("G1") {
+        return g1_standing::run_g1_standing_simulation(
+            req,
+            &scene,
+            &ctrl,
+            &controller_hash,
+            &nexus_env,
+            environment_source,
+            &cam_dir,
+        );
+    }
 
     let (backend, backend_name) = select_nexus_backend();
     let backend_name = *backend_name;
@@ -1212,12 +1558,15 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
                 req.urdf_path.display()
             ))
         })?;
+    pickup::fix_urdf_rpy_frames(&mut urdf_robot, &parsed_urdf, rp::Pose::IDENTITY);
 
-    // Load dynamic Nexus environment (coding-agent scene objects, gravity, friction) first
-    // so servo gravity-hold gains know whether Earth/custom gravity is active.
-    let (nexus_env, environment_source) = load_environment(req)?;
     let gravity_vec = [0.0f32, 0.0f32, nexus_env.gravity_z.clamp(-25.0, 25.0)];
     let has_gravity = gravity_vec[2].abs() > 0.1;
+    let robot_floor_z = if req.robot.eq_ignore_ascii_case("G1") {
+        g1_standing::compute_g1_floor_z(&parsed_urdf)
+    } else {
+        -0.0341f32
+    };
 
     // Configure acceleration-based motors on the exact free axis of every articulated URDF joint.
     let compliant = req.fixture.eq_ignore_ascii_case("compliant");
@@ -1244,7 +1593,33 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
         }
         rp::JointAxis::AngX
     };
-    for (rj, uj) in urdf_robot.joints.iter_mut().zip(parsed_urdf.joints.iter()) {
+    let surviving_links: Vec<&urdf_rs::Link> = if urdf_robot.links.len() == parsed_urdf.links.len()
+    {
+        parsed_urdf.links.iter().collect()
+    } else {
+        parsed_urdf
+            .links
+            .iter()
+            .filter(|l| !is_urdf_link_empty(l))
+            .collect()
+    };
+    let joint_by_child: std::collections::HashMap<_, _> = parsed_urdf
+        .joints
+        .iter()
+        .map(|j| (j.child.link.as_str(), j))
+        .collect();
+    let ordered_joints: Vec<_> = urdf_robot
+        .joints
+        .iter()
+        .map(|j| {
+            surviving_links
+                .get(j.link2)
+                .and_then(|l| joint_by_child.get(l.name.as_str()))
+                .copied()
+                .ok_or_else(|| io::Error::other("URDF joint lost its child link"))
+        })
+        .collect::<io::Result<_>>()?;
+    for (rj, uj) in urdf_robot.joints.iter_mut().zip(&ordered_joints) {
         if matches!(
             uj.joint_type,
             urdf_rs::JointType::Revolute
@@ -1277,15 +1652,21 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
         state.insert_rigid_body(floor_body, floor_col);
     }
 
-    // Insert every scene object BEFORE the URDF robot so all fixed environment bodies
-    // occupy indices `0..env_body_count` and all URDF multibody links occupy `env_body_count..`!
+    // Insert non-floor obstacle scene objects BEFORE the URDF robot so all fixed environment
+    // bodies occupy indices `0..env_body_count` and all URDF multibody links occupy
+    // `env_body_count..`. Architectural floor slabs remain in `nexus_env.objects` for 3D
+    // rendering and reporting, but are excluded from fixed-base obstacle colliders so resting
+    // wheels or humanoid legs never intersect a floor slab collider at z = 0.
     for obj in &nexus_env.objects {
+        if is_floor_support_object(obj, robot_floor_z) {
+            continue;
+        }
         let px = obj.position_m[0] as f32;
         let py = obj.position_m[1] as f32;
         let pz = obj.position_m[2] as f32;
-        let dx = (obj.dimensions_m[0] as f32).max(MIN_ENV_OBJECT_EXTENT_M as f32);
-        let dy = (obj.dimensions_m[1] as f32).max(MIN_ENV_OBJECT_EXTENT_M as f32);
-        let dz = (obj.dimensions_m[2] as f32).max(MIN_ENV_OBJECT_EXTENT_M as f32);
+        let dx = (obj.dimensions_m[0] as f32).max(0.02);
+        let dy = (obj.dimensions_m[1] as f32).max(0.02);
+        let dz = (obj.dimensions_m[2] as f32).max(0.02);
         let yaw_rad = (obj.yaw_deg as f32).to_radians();
         let body = rp::RigidBodyBuilder::fixed()
             .translation(rp::Vector::new(px, py, pz + dz * 0.5))
@@ -1306,18 +1687,14 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
         UrdfMultibodyOptions::DISABLE_SELF_CONTACTS,
     );
 
-    // Build parent-child body index edges using exact post-insert world body indices
-    // so the operator camera renders a true articulated robot skeleton.
-    let body_index_by_handle: std::collections::HashMap<rp::RigidBodyHandle, usize> = world
-        .bodies
-        .iter()
-        .enumerate()
-        .map(|(idx, (h, _))| (h, idx))
-        .collect();
+    // Build parent-child body index edges using Nexus3D's exact 2-pass body slot order
+    // (collider-parented bodies first, then collider-less multibody links) so every mesh and
+    // joint pose reads the true slot from `rbd.body_poses()`.
+    let body_index_by_handle = nexus_body_index_map(&world.colliders, &world.multibody_joints);
     let body_edges: Vec<(usize, usize, bool)> = handles
         .joints
         .iter()
-        .zip(parsed_urdf.joints.iter())
+        .zip(&ordered_joints)
         .filter_map(|(jh, uj)| {
             let p = *body_index_by_handle.get(&jh.link1)?;
             let c = *body_index_by_handle.get(&jh.link2)?;
@@ -1325,15 +1702,37 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
         })
         .collect();
 
+    // Map each surviving URDF link to its exact post-insert Nexus rigid-body index so the 3D
+    // renderer transforms every URDF link mesh using live Nexus poses + quaternions.
+    let target_child_link = parsed_urdf
+        .joints
+        .iter()
+        .find(|j| j.name == ctrl.joint)
+        .map(|j| j.child.link.as_str());
+    let link_bindings: Vec<renderer::LinkBodyBinding> = handles
+        .links
+        .iter()
+        .zip(surviving_links.iter())
+        .filter_map(|(lh, link)| {
+            let body_idx = *body_index_by_handle.get(&lh.body)?;
+            Some(renderer::LinkBodyBinding {
+                body_idx,
+                link_name: link.name.clone(),
+                is_target_link: target_child_link == Some(link.name.as_str()),
+            })
+        })
+        .collect();
+    let robot_render_model = renderer::load_robot_render_model(&req.urdf_path, &parsed_urdf);
+
     // Map rigid body handle -> URDF joint name (for child link of each URDF joint).
     let mut name_by_body: std::collections::HashMap<rp::RigidBodyHandle, String> =
         std::collections::HashMap::new();
-    for (jh, uj) in handles.joints.iter().zip(parsed_urdf.joints.iter()) {
+    for (jh, uj) in handles.joints.iter().zip(&ordered_joints) {
         name_by_body.insert(jh.link2, uj.name.clone());
     }
 
     // Mirror `multibody_from_rapier.rs` exact link_id & assembly_counter layout (dropping fixed root's 6 DoFs)!
-    let mut target_link_id: u32 = 1;
+    let mut target_link_id = None;
     let mut target_dof_idx: usize = 0;
     let mut target_axis = rp::JointAxis::AngX;
     let mut mb_dof_by_joint: Vec<(String, u32, usize, rp::JointAxis)> = Vec::new();
@@ -1356,7 +1755,7 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
                     let ax = free_axis_of(&link.joint().data);
                     mb_dof_by_joint.push((jname.clone(), global_link_id, global_dof_idx, ax));
                     if jname == &ctrl.joint {
-                        target_link_id = global_link_id;
+                        target_link_id = Some(global_link_id);
                         target_dof_idx = global_dof_idx;
                         target_axis = ax;
                     }
@@ -1367,6 +1766,8 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
         }
     }
 
+    let target_link_id = target_link_id
+        .ok_or_else(|| io::Error::other(format!("No articulated motor for {}", ctrl.joint)))?;
     let dt = 0.01f32;
     let mut pipeline = NexusPipeline::default();
     let total_steps = ctrl.steps.max(61);
@@ -1384,7 +1785,7 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
                 j.limits.velocity.max(0.5) as f32,
             )
         })
-        .unwrap_or((-3.14, 3.14, 5.0));
+        .unwrap_or((-std::f32::consts::PI, std::f32::consts::PI, 5.0));
 
     let scene_joint_names: Vec<String> = scene.joints.iter().map(|j| j.name.clone()).collect();
     let target_scene_idx = scene_joint_names
@@ -1398,12 +1799,19 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
         && std::env::var_os("DOROBOT_NEXUS_NO_PACE").is_none();
 
     let ndofs_total = global_dof_idx.max(1);
-    let (trajectory, samples, measured_final, within_limits, env_contacts, video_frames, robot_trace) =
-        pollster::block_on(async {
-        state
-            .finalize(backend)
-            .await
-            .map_err(|e| io::Error::other(format!("Nexus finalize failed ({backend_name}): {e:?}")))?;
+    let mut video_steps = Vec::new();
+    let (
+        trajectory,
+        samples,
+        measured_final,
+        within_limits,
+        env_contacts,
+        video_frames,
+        robot_trace,
+    ) = pollster::block_on(async {
+        state.finalize(backend).await.map_err(|e| {
+            io::Error::other(format!("Nexus finalize failed ({backend_name}): {e:?}"))
+        })?;
         pipeline
             .preload_pipelines(backend, NexusPipelineMask::RBD)
             .map_err(|e| io::Error::other(format!("Nexus pipeline init failed: {e:?}")))?;
@@ -1550,6 +1958,9 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
                         continue;
                     }
                     for obj in &nexus_env.objects {
+                        if is_floor_support_object(obj, robot_floor_z) {
+                            continue;
+                        }
                         if point_contacts_env_obj([p.x, p.y, p.z], obj, 0.045) {
                             frame_contacted.insert(obj.name.clone());
                         }
@@ -1606,50 +2017,61 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
             // Render recorded operator video trace and/or live preview window (sharing 1 render if same view).
             let preview_path = req.out_dir.join("preview.rgb");
             let latest_path = req.out_dir.join("frame.png");
+            let empty_dyn_poses = std::collections::HashMap::new();
             if need_record_frame && need_live_preview && live_window == SimViewWindow::Operator {
                 preview_tick = preview_tick.saturating_add(1);
                 if req.live_view.as_ref().is_some_and(|l| l.mode() == LiveViewMode::Sneak) {
                     sneak_rendered += 1;
                 }
                 let cam_png = cam_dir.join(format!("{video_frame_idx:06}.png"));
-                render_sim_frame(
+                renderer::render_sim_frame(
                     &body_poses,
                     &body_edges,
+                    &link_bindings,
+                    &robot_render_model,
                     &nexus_env,
+                    &empty_dyn_poses,
                     &frame_contacted,
                     q_rel,
-                    target_rel,
+                    robot_floor_z,
                     &req.robot,
                     backend_name,
                     step,
                     video_frame_idx,
                     preview_tick,
                     SimViewWindow::Operator,
+                    None,
                     Some(&cam_png),
                     Some(&latest_path),
                     Some(&preview_path),
-                );
+                )?;
+                video_steps.push(step);
                 video_frame_idx += 1;
             } else {
                 if need_record_frame {
                     let cam_png = cam_dir.join(format!("{video_frame_idx:06}.png"));
-                    render_sim_frame(
+                    renderer::render_sim_frame(
                         &body_poses,
                         &body_edges,
+                        &link_bindings,
+                        &robot_render_model,
                         &nexus_env,
+                        &empty_dyn_poses,
                         &frame_contacted,
                         q_rel,
-                        target_rel,
+                        robot_floor_z,
                         &req.robot,
                         backend_name,
                         step,
                         video_frame_idx,
                         preview_tick,
                         SimViewWindow::Operator,
+                        None,
                         Some(&cam_png),
                         Some(&latest_path),
                         None,
-                    );
+                    )?;
+                    video_steps.push(step);
                     video_frame_idx += 1;
                 }
                 if need_live_preview {
@@ -1657,13 +2079,16 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
                     if req.live_view.as_ref().is_some_and(|l| l.mode() == LiveViewMode::Sneak) {
                         sneak_rendered += 1;
                     }
-                    render_sim_frame(
+                    renderer::render_sim_frame(
                         &body_poses,
                         &body_edges,
+                        &link_bindings,
+                        &robot_render_model,
                         &nexus_env,
+                        &empty_dyn_poses,
                         &frame_contacted,
                         q_rel,
-                        target_rel,
+                        robot_floor_z,
                         &req.robot,
                         backend_name,
                         step,
@@ -1672,8 +2097,9 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
                         live_window,
                         None,
                         None,
+                        None,
                         Some(&preview_path),
-                    );
+                    )?;
                 }
             }
 
@@ -1783,6 +2209,7 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
             "robot_trace": req.robot_trace,
             "video_trace": req.record_video,
             "video_frames": video_frames,
+            "video_steps": video_steps,
             "joints": scene_joint_names,
             "samples": samples,
         }),
@@ -1867,495 +2294,6 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
     })
 }
 
-/// Renders a crisp 640x400 simulation window frame directly from live Nexus 3D body poses
-/// (pure Rust) for any selected camera window (`Operator`, `TopDown`, `SideProfile`, `RobotHead`).
-#[allow(clippy::too_many_arguments)]
-fn render_sim_frame(
-    poses: &[nexus3d::rbd::math::Pose],
-    edges: &[(usize, usize, bool)],
-    env: &NexusEnvironment,
-    contacted: &std::collections::HashSet<String>,
-    q_rel: f32,
-    target_rel: f32,
-    robot: &str,
-    backend_name: &str,
-    step: usize,
-    frame_idx: usize,
-    preview_tick: u32,
-    view: SimViewWindow,
-    cam_png: Option<&Path>,
-    latest_png: Option<&Path>,
-    preview_rgb: Option<&Path>,
-) {
-    let w: u32 = 640;
-    let h: u32 = 400;
-    let mut rgb = vec![0u8; (w * h * 3) as usize];
-
-    // Deep studio gradient backdrop matching AISLE Studio viewport
-    for y in 0..h {
-        let t = y as f32 / h as f32;
-        let (r0, g0, b0) = match view {
-            SimViewWindow::TopDown => (20.0, 26.0, 34.0),
-            SimViewWindow::RobotHead => (18.0, 24.0, 32.0),
-            _ => (24.0, 29.0, 40.0),
-        };
-        let r = (r0 + t * 14.0) as u8;
-        let g = (g0 + t * 16.0) as u8;
-        let b = (b0 + t * 22.0) as u8;
-        for x in 0..w {
-            let idx = ((y * w + x) * 3) as usize;
-            rgb[idx] = r;
-            rgb[idx + 1] = g;
-            rgb[idx + 2] = b;
-        }
-    }
-
-    let is_g1 = robot.eq_ignore_ascii_case("G1");
-    let floor_z = if is_g1 { -0.78f32 } else { 0.0f32 };
-    let (yaw, pitch, cam_dist, z_center, focal) = match view {
-        SimViewWindow::Operator => (
-            if is_g1 { -2.35f32 } else { 0.68f32 },
-            0.34f32,
-            if is_g1 { 2.55f32 } else { 2.05f32 },
-            if is_g1 { -0.05f32 } else { 0.38f32 },
-            390.0f32,
-        ),
-        SimViewWindow::TopDown => (
-            0.0f32,
-            1.48f32,
-            if is_g1 { 2.85f32 } else { 2.45f32 },
-            floor_z + 0.15f32,
-            370.0f32,
-        ),
-        SimViewWindow::SideProfile => (
-            if is_g1 { -1.57f32 } else { 0.0f32 },
-            0.08f32,
-            if is_g1 { 2.55f32 } else { 2.10f32 },
-            if is_g1 { -0.05f32 } else { 0.38f32 },
-            395.0f32,
-        ),
-        SimViewWindow::RobotHead => (
-            if is_g1 { -2.85f32 } else { 1.15f32 },
-            0.22f32,
-            if is_g1 { 1.48f32 } else { 1.30f32 },
-            if is_g1 { 0.24f32 } else { 0.54f32 },
-            430.0f32,
-        ),
-    };
-
-    let project = |px: f32, py: f32, pz: f32| -> (i32, i32, f32) {
-        let rx = px * yaw.cos() - py * yaw.sin();
-        let ry = px * yaw.sin() + py * yaw.cos();
-        let rz = pz - z_center;
-        let cx = rx;
-        let cy = ry * pitch.sin() + rz * pitch.cos();
-        let depth = ry * pitch.cos() - rz * pitch.sin() + cam_dist;
-        let scale = focal / depth.max(0.35);
-        let sx = (w as f32 * 0.50 + cx * scale) as i32;
-        let sy = (h as f32 * 0.52 - cy * scale) as i32;
-        (sx, sy, depth)
-    };
-
-    // Draw subtle ground plane grid & RGB world origin triad
-    for g in -5..=5 {
-        let f = g as f32 * 0.25;
-        let col = if g == 0 { [66, 78, 102] } else { [42, 49, 66] };
-        draw_line(&mut rgb, w, h, project(f, -1.25, floor_z), project(f, 1.25, floor_z), col);
-        draw_line(&mut rgb, w, h, project(-1.25, f, floor_z), project(1.25, f, floor_z), col);
-    }
-    let o0 = project(0.0, 0.0, floor_z);
-    draw_thick_line(&mut rgb, w, h, o0, project(0.32, 0.0, floor_z), 1, [220, 82, 82]);
-    draw_thick_line(&mut rgb, w, h, o0, project(0.0, 0.32, floor_z), 1, [82, 200, 120]);
-
-    // Ground shadow ellipse beneath robot
-    let shadow_c = project(0.0, 0.0, floor_z);
-    for dy in -18..=18 {
-        for dx in -56..=56 {
-            let nx = dx as f32 / 56.0;
-            let ny = dy as f32 / 18.0;
-            if nx * nx + ny * ny <= 1.0 {
-                let x = shadow_c.0 + dx;
-                let y = shadow_c.1 + dy;
-                if x >= 0 && x < w as i32 && y >= 0 && y < h as i32 {
-                    let k = 0.55 + 0.45 * (nx * nx + ny * ny);
-                    let idx = ((y as u32 * w + x as u32) * 3) as usize;
-                    rgb[idx] = (rgb[idx] as f32 * k) as u8;
-                    rgb[idx + 1] = (rgb[idx + 1] as f32 * k) as u8;
-                    rgb[idx + 2] = (rgb[idx + 2] as f32 * k) as u8;
-                }
-            }
-        }
-    }
-
-    // Draw all live Nexus 3D environment objects (tables, cubes, obstacles) as 3D shaded wireframes!
-    for obj in &env.objects {
-        let cx = obj.position_m[0] as f32;
-        let cy = obj.position_m[1] as f32;
-        let z0 = obj.position_m[2] as f32;
-        let z1 = (obj.position_m[2] + obj.dimensions_m[2]) as f32;
-        let hx = (obj.dimensions_m[0] * 0.5) as f32;
-        let hy = (obj.dimensions_m[1] * 0.5) as f32;
-        let yaw = (obj.yaw_deg as f32).to_radians();
-        let rot = |lx: f32, ly: f32, lz: f32| -> (i32, i32, f32) {
-            let wx = cx + lx * yaw.cos() - ly * yaw.sin();
-            let wy = cy + lx * yaw.sin() + ly * yaw.cos();
-            project(wx, wy, lz)
-        };
-        let corners = [
-            rot(-hx, -hy, z0),
-            rot(hx, -hy, z0),
-            rot(hx, hy, z0),
-            rot(-hx, hy, z0),
-            rot(-hx, -hy, z1),
-            rot(hx, -hy, z1),
-            rot(hx, hy, z1),
-            rot(-hx, hy, z1),
-        ];
-        let is_hit = contacted.contains(&obj.name);
-        let col = if is_hit {
-            [255, 69, 58] // Bright crimson collision highlight!
-        } else {
-            match obj.color.as_deref().unwrap_or("") {
-                "red" => [235, 92, 82],
-                "blue" => [72, 160, 255],
-                "green" => [68, 214, 118],
-                "wood" => [186, 140, 92],
-                _ => [140, 154, 178],
-            }
-        };
-        let thick = if is_hit { 3 } else { 2 };
-        for &(a, b) in &[
-            (0, 1), (1, 2), (2, 3), (3, 0),
-            (4, 5), (5, 6), (6, 7), (7, 4),
-            (0, 4), (1, 5), (2, 6), (3, 7),
-        ] {
-            draw_thick_line(&mut rgb, w, h, corners[a], corners[b], thick, col);
-        }
-        if is_hit {
-            // Diagonal warning cross on top face when obstacle is contacted!
-            draw_thick_line(&mut rgb, w, h, corners[4], corners[6], 2, [255, 180, 64]);
-            draw_thick_line(&mut rgb, w, h, corners[5], corners[7], 2, [255, 180, 64]);
-        }
-    }
-
-    // Draw mobile base chassis silhouette for Adora Nano so its body reads immediately
-    if !is_g1 {
-        let base_pts = [
-            project(-0.18, -0.26, 0.04),
-            project(0.18, -0.26, 0.04),
-            project(0.18, 0.26, 0.04),
-            project(-0.18, 0.26, 0.04),
-            project(-0.18, -0.26, 0.28),
-            project(0.18, -0.26, 0.28),
-            project(0.18, 0.26, 0.28),
-            project(-0.18, 0.26, 0.28),
-        ];
-        // Chassis wireframe + shaded vertical pillars
-        for &(a, b) in &[
-            (0, 1), (1, 2), (2, 3), (3, 0),
-            (4, 5), (5, 6), (6, 7), (7, 4),
-            (0, 4), (1, 5), (2, 6), (3, 7),
-        ] {
-            draw_thick_line(&mut rgb, w, h, base_pts[a], base_pts[b], 2, [198, 206, 220]);
-        }
-    }
-
-    // Painter-sort real parent-child URDF kinematic edges back-to-front!
-    let mut segs: Vec<(f32, usize, usize, bool)> = edges
-        .iter()
-        .filter_map(|&(p, c, is_target)| {
-            // Skip floor body (idx 0)
-            if p == 0 || c == 0 {
-                return None;
-            }
-            let pa = poses.get(p)?.translation;
-            let pb = poses.get(c)?.translation;
-            if !pa.x.is_finite() || !pb.x.is_finite() {
-                return None;
-            }
-            let (_, _, da) = project(pa.x, pa.y, pa.z);
-            let (_, _, db) = project(pb.x, pb.y, pb.z);
-            Some(((da + db) * 0.5, p, c, is_target))
-        })
-        .collect();
-    segs.sort_by(|a, b| b.0.total_cmp(&a.0));
-
-    let mut active_anchor: Option<(f32, f32, f32)> = None;
-    for (depth, p, c, is_target) in &segs {
-        let pa = poses[*p].translation;
-        let pb = poses[*c].translation;
-        let a = project(pa.x, pa.y, pa.z);
-        let b = project(pb.x, pb.y, pb.z);
-        if *is_target {
-            active_anchor = Some((pb.x, pb.y, pb.z));
-        }
-        let thickness = ((11.0 / depth.max(0.9)) as i32).clamp(3, 8);
-        let col = if *is_target {
-            [56, 214, 232] // Cyan highlight for actively controlled joint link
-        } else if is_g1 {
-            [176, 188, 206] // Unitree G1 silver-slate skeleton
-        } else if pa.z > 0.30 || pb.z > 0.30 {
-            [244, 146, 36] // Adora Nano signature articulated orange arms
-        } else {
-            [196, 204, 218] // Adora Nano white/silver chassis & mast
-        };
-        draw_thick_line(&mut rgb, w, h, a, b, thickness, col);
-        let hub_r = (thickness + 2).clamp(4, 10);
-        let hub_col = if *is_target {
-            [92, 238, 255]
-        } else if is_g1 {
-            [68, 162, 245]
-        } else {
-            [46, 54, 68]
-        };
-        draw_disc(&mut rgb, w, h, b.0, b.1, hub_r, hub_col);
-    }
-
-    // Draw live controlled-joint target (dashed ghost) & measured (bright cyan/amber) articulation indicator
-    let (ax, ay, az) = active_anchor.unwrap_or(if is_g1 {
-        (0.0, 0.22, 0.28)
-    } else {
-        (0.16, 0.16, 0.56)
-    });
-    let joint_pt = project(ax, ay, az);
-    let tgt_end = project(ax + 0.28 * target_rel.cos(), ay, az + 0.28 * target_rel.sin());
-    let cur_end = project(ax + 0.28 * q_rel.cos(), ay, az + 0.28 * q_rel.sin());
-    draw_line(&mut rgb, w, h, joint_pt, tgt_end, [110, 180, 255]);
-    draw_thick_line(&mut rgb, w, h, joint_pt, cur_end, 4, [255, 198, 48]);
-    draw_disc(&mut rgb, w, h, joint_pt.0, joint_pt.1, 7, [255, 255, 255]);
-    draw_disc(&mut rgb, w, h, cur_end.0, cur_end.1, 8, [56, 224, 236]);
-
-    if view == SimViewWindow::RobotHead {
-        // Subtle onboard head-camera reticle overlay
-        let cx = (w / 2) as i32;
-        let cy = (h / 2) as i32;
-        let rc = [90, 210, 235];
-        draw_line(&mut rgb, w, h, (cx - 14, cy, 1.0), (cx - 5, cy, 1.0), rc);
-        draw_line(&mut rgb, w, h, (cx + 5, cy, 1.0), (cx + 14, cy, 1.0), rc);
-        draw_line(&mut rgb, w, h, (cx, cy - 14, 1.0), (cx, cy - 5, 1.0), rc);
-        draw_line(&mut rgb, w, h, (cx, cy + 5, 1.0), (cx, cy + 14, 1.0), rc);
-    }
-
-    // Top-left window badge showing which simulation camera window is rendered
-    let tag = view.hud_tag();
-    let badge_w = (tag.len() as u32 * 7 + 16).min(w);
-    for y in 10..28 {
-        for x in 10..(10 + badge_w).min(w) {
-            let idx = ((y * w + x) * 3) as usize;
-            rgb[idx] = ((rgb[idx] as u16 * 35) / 100) as u8;
-            rgb[idx + 1] = ((rgb[idx + 1] as u16 * 40) / 100) as u8;
-            rgb[idx + 2] = ((rgb[idx + 2] as u16 * 50) / 100) as u8;
-        }
-    }
-    draw_hud_text(&mut rgb, w, h, 18, 16, tag, [156, 224, 245]);
-
-    // Clean translucent bottom telemetry HUD strip (rendered in dark slate)
-    let hud_y0 = h.saturating_sub(30);
-    for y in hud_y0..h {
-        for x in 0..w {
-            let idx = ((y * w + x) * 3) as usize;
-            rgb[idx] = ((rgb[idx] as u16 * 35) / 100) as u8;
-            rgb[idx + 1] = ((rgb[idx + 1] as u16 * 35) / 100) as u8;
-            rgb[idx + 2] = ((rgb[idx + 2] as u16 * 38) / 100) as u8;
-        }
-    }
-    // Thin top accent line on HUD strip
-    for x in 0..w {
-        let idx = ((hud_y0 * w + x) * 3) as usize;
-        rgb[idx] = 56;
-        rgb[idx + 1] = 68;
-        rgb[idx + 2] = 88;
-    }
-    // Live status dot (red on obstacle contact, green when clear) + crisp bitmap telemetry HUD
-    let dot_col = if contacted.is_empty() {
-        [48, 209, 88]
-    } else {
-        [255, 69, 58]
-    };
-    draw_disc(&mut rgb, w, h, 16, (hud_y0 + 15) as i32, 4, dot_col);
-    let hud_text = if !contacted.is_empty() {
-        format!(
-            "NEXUS3D {}  {}  S{:03}  Q {:+.3}  OBJ {}  CONTACT",
-            backend_name.to_uppercase(),
-            robot.to_uppercase(),
-            step,
-            q_rel,
-            env.objects.len()
-        )
-    } else if !env.objects.is_empty() || env.gravity_z.abs() > 0.05 {
-        format!(
-            "NEXUS3D {}  {}  S{:03}  Q {:+.3}  OBJ {}  G {:.1}",
-            backend_name.to_uppercase(),
-            robot.to_uppercase(),
-            step,
-            q_rel,
-            env.objects.len(),
-            env.gravity_z
-        )
-    } else {
-        format!(
-            "NEXUS3D {}  {}  S{:03}  Q {:+.4} RAD  F{:02}",
-            backend_name.to_uppercase(),
-            robot.to_uppercase(),
-            step,
-            q_rel,
-            frame_idx + 1
-        )
-    };
-    draw_hud_text(&mut rgb, w, h, 28, hud_y0 + 11, &hud_text, [218, 226, 238]);
-
-    // Encode PNGs only when video trace recording is enabled for this frame.
-    if cam_png.is_some() || latest_png.is_some() {
-        if let Some(img) = image::RgbImage::from_raw(w, h, rgb.clone()) {
-            if let Some(p) = cam_png {
-                let _ = img.save(p);
-            }
-            if let Some(p) = latest_png {
-                let _ = img.save(p);
-            }
-        }
-    }
-    // Write raw RGB preview (4-byte big-endian monotonic tick + RGB24) only when live/sneak preview is active.
-    if let Some(preview_rgb) = preview_rgb {
-        let tick = preview_tick.max(1);
-        let mut raw = Vec::with_capacity(4 + rgb.len());
-        raw.extend_from_slice(&tick.to_be_bytes());
-        raw.extend_from_slice(&rgb);
-        let tmp = preview_rgb.with_extension("rgb.tmp");
-        if fs::write(&tmp, &raw).is_ok() {
-            let _ = fs::rename(&tmp, preview_rgb);
-        }
-    }
-}
-
-fn draw_hud_text(rgb: &mut [u8], w: u32, h: u32, mut x0: u32, y0: u32, text: &str, col: [u8; 3]) {
-    for ch in text.chars() {
-        let g = hud_glyph(ch);
-        for (ry, row) in g.iter().enumerate() {
-            let py = y0 + ry as u32;
-            if py >= h {
-                continue;
-            }
-            for rx in 0..5u32 {
-                if (row >> (4 - rx)) & 1 != 0 {
-                    let px = x0 + rx;
-                    if px < w {
-                        let idx = ((py * w + px) * 3) as usize;
-                        rgb[idx] = col[0];
-                        rgb[idx + 1] = col[1];
-                        rgb[idx + 2] = col[2];
-                    }
-                }
-            }
-        }
-        x0 += 7;
-    }
-}
-
-fn hud_glyph(c: char) -> [u8; 7] {
-    match c {
-        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
-        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
-        '2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
-        '3' => [0x0E, 0x11, 0x01, 0x06, 0x01, 0x11, 0x0E],
-        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
-        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
-        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
-        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
-        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
-        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
-        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
-        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
-        'D' => [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E],
-        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
-        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
-        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
-        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
-        'J' => [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
-        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
-        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
-        'M' => [0x11, 0x1B, 0x15, 0x11, 0x11, 0x11, 0x11],
-        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
-        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
-        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
-        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
-        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
-        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
-        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
-        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
-        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
-        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
-        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
-        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
-        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
-        '+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
-        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
-        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
-        '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
-        ':' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00],
-        _ => [0; 7],
-    }
-}
-
-fn draw_disc(rgb: &mut [u8], w: u32, h: u32, cx: i32, cy: i32, r: i32, col: [u8; 3]) {
-    for dy in -r..=r {
-        let y = cy + dy;
-        if y < 0 || y >= h as i32 {
-            continue;
-        }
-        for dx in -r..=r {
-            let x = cx + dx;
-            if x < 0 || x >= w as i32 {
-                continue;
-            }
-            let d2 = dx * dx + dy * dy;
-            if d2 <= r * r {
-                // Simple Lambertian-style highlight from upper-left
-                let k = 0.72 + 0.28 * (1.0 - ((dx + r / 3) as f32 / (r.max(1) as f32)).clamp(-1.0, 1.0));
-                let idx = ((y as u32 * w + x as u32) * 3) as usize;
-                rgb[idx] = (col[0] as f32 * k).min(255.0) as u8;
-                rgb[idx + 1] = (col[1] as f32 * k).min(255.0) as u8;
-                rgb[idx + 2] = (col[2] as f32 * k).min(255.0) as u8;
-            }
-        }
-    }
-}
-
-fn draw_line(rgb: &mut [u8], w: u32, h: u32, a: (i32, i32, f32), b: (i32, i32, f32), col: [u8; 3]) {
-    let steps = (a.0 - b.0).abs().max((a.1 - b.1).abs()).max(1);
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let x = (a.0 as f32 + (b.0 - a.0) as f32 * t) as i32;
-        let y = (a.1 as f32 + (b.1 - a.1) as f32 * t) as i32;
-        if x >= 0 && x < w as i32 && y >= 0 && y < h as i32 {
-            let idx = ((y as u32 * w + x as u32) * 3) as usize;
-            rgb[idx] = col[0];
-            rgb[idx + 1] = col[1];
-            rgb[idx + 2] = col[2];
-        }
-    }
-}
-
-fn draw_thick_line(
-    rgb: &mut [u8],
-    w: u32,
-    h: u32,
-    a: (i32, i32, f32),
-    b: (i32, i32, f32),
-    radius: i32,
-    col: [u8; 3],
-) {
-    let steps = (a.0 - b.0).abs().max((a.1 - b.1).abs()).max(1);
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let x = (a.0 as f32 + (b.0 - a.0) as f32 * t) as i32;
-        let y = (a.1 as f32 + (b.1 - a.1) as f32 * t) as i32;
-        draw_disc(rgb, w, h, x, y, radius, col);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2376,24 +2314,6 @@ mod tests {
             cancel: None,
             robot_trace: false,
         }
-    }
-
-    #[test]
-    fn bound_scene_keeps_small_authored_object_dimensions() {
-        let expected = Some([0.012, 0.012, 0.005]);
-        assert_eq!(extract_asset_dims(&serde_json::json!({
-            "dimensions_m": [0.012, 0.012, 0.005]
-        })), expected);
-        assert_eq!(extract_asset_dims(&serde_json::json!({
-            "dimensions": [
-                {"value": 12.0, "unit": "mm"},
-                {"value": 12.0, "unit": "mm"},
-                {"value": 5.0, "unit": "mm"}
-            ]
-        })), expected);
-        assert_eq!(extract_asset_dims(&serde_json::json!({
-            "mesh": {"vertices": [[-0.006, -0.006, 0.0], [0.006, 0.006, 0.005]]}
-        })), expected);
     }
 
     #[test]
@@ -2664,6 +2584,120 @@ mod tests {
         let _ = fs::remove_dir_all(&out_dir);
     }
 
+    fn retain_video(run: &Path, recipe: &str) {
+        let Some(root) = std::env::var_os("DOROBOT_KEEP_VIDEO_AUDIT") else {
+            return;
+        };
+        let dst = PathBuf::from(root).join(recipe);
+        fs::create_dir_all(&dst).unwrap();
+        fn copy_evidence(src: &Path, dst: &Path) {
+            fs::create_dir_all(dst).unwrap();
+            for entry in fs::read_dir(src).unwrap() {
+                let entry = entry.unwrap();
+                let target = dst.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    copy_evidence(&entry.path(), &target);
+                } else {
+                    fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+        for folder in ["camera", "grasp-observations"] {
+            let previous = dst.join(folder);
+            if previous.exists() {
+                fs::remove_dir_all(previous).unwrap();
+            }
+        }
+        copy_evidence(run, &dst);
+        let mut frames: Vec<_> = fs::read_dir(run.join("camera"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        frames.sort();
+        for (name, i) in [
+            ("start", 0),
+            ("mid", frames.len() / 2),
+            ("final", frames.len() - 1),
+        ] {
+            fs::copy(&frames[i], dst.join(format!("{name}.png"))).unwrap();
+        }
+        if recipe == "g1_impact" {
+            let contacts: Value =
+                serde_json::from_slice(&fs::read(run.join("impact-contacts.json")).unwrap())
+                    .unwrap();
+            let rec: Value =
+                serde_json::from_slice(&fs::read(run.join("recording.json")).unwrap()).unwrap();
+            let tick = contacts[0]["step"].as_u64().unwrap();
+            let frame = rec["video_steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|t| t.as_u64() == Some(tick))
+                .expect("first torso contact recorded");
+            fs::copy(&frames[frame], dst.join("impact.png")).unwrap();
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn native_nexus3d_joint_sweeps_with_video() {
+        for (robot, model, recipe, joint, delta) in [
+            (
+                "Nano",
+                "adora_nano/adora_nano.urdf",
+                "joint_nano",
+                "left_j2_pitch",
+                0.55,
+            ),
+            ("G1", "g1/g1.urdf", "joint_g1", "left_hip_roll_joint", 0.48),
+        ] {
+            let urdf = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../data")
+                .join(model);
+            let dir =
+                std::env::temp_dir().join(format!("joint-sweep-{robot}-{}", std::process::id()));
+            let prep = dir.join("prepare");
+            let run = dir.join("run");
+            let mut ctrl = prepare_controller(
+                robot,
+                &urdf,
+                "Inspect the joint through a positive sweep",
+                "reference",
+                &prep,
+                Some(joint),
+                Some(delta),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            ctrl.steps = if robot == "Nano" { 121 } else { 301 };
+            atomic_write_json(
+                &prep.join("controller.json"),
+                &serde_json::to_value(ctrl).unwrap(),
+            )
+            .unwrap();
+            let sim = run_native_simulation(&NativeSimRequest {
+                robot: robot.into(),
+                urdf_path: urdf,
+                controller_path: prep.join("controller.json"),
+                fixture: "standard".into(),
+                out_dir: run.clone(),
+                bound_scene_path: None,
+                env_path: None,
+                record_video: true,
+                record_fps: 20,
+                live_view: None,
+                cancel: None,
+                robot_trace: true,
+            })
+            .unwrap();
+            assert!(sim.task_success, "{robot} sweep: {}", sim.result_json);
+            retain_video(&run, recipe);
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
     #[test]
     fn native_nexus3d_adora_nano_closed_loop_sim_converges_without_python() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -2735,14 +2769,29 @@ mod tests {
             .map(|line| serde_json::from_str(line).expect("trace line"))
             .collect();
         assert_eq!(trace.len(), outcome.steps);
-        assert!(trace.iter().enumerate().all(|(i, point)| point["physics_step"] == json!(i + 1)));
+        assert!(trace
+            .iter()
+            .enumerate()
+            .all(|(i, point)| point["physics_step"] == json!(i + 1)));
         let last = trace.last().unwrap();
-        let at = last["joints"].as_array().unwrap().iter().position(|j| j == "left_j2_pitch").unwrap();
+        let at = last["joints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|j| j == "left_j2_pitch")
+            .unwrap();
         assert_eq!(last["target_joint"], "left_j2_pitch");
-        assert!((last["positions_rad"][at].as_f64().unwrap() - outcome.measured_delta).abs() < 1e-6);
+        assert!(
+            (last["positions_rad"][at].as_f64().unwrap() - outcome.measured_delta).abs() < 1e-6
+        );
         assert!((last["commanded"][at].as_f64().unwrap() - outcome.requested_delta).abs() < 1e-6);
-        let recording: Value = serde_json::from_slice(&fs::read(run_dir.join("recording.json")).unwrap()).unwrap();
-        assert_eq!((&recording["robot_trace"], &recording["dt_s"]), (&json!(true), &json!(0.01)));
+        let recording: Value =
+            serde_json::from_slice(&fs::read(run_dir.join("recording.json")).unwrap()).unwrap();
+        assert_eq!(
+            (&recording["robot_trace"], &recording["dt_s"]),
+            (&json!(true), &json!(0.01))
+        );
+
         let _ = fs::remove_dir_all(&out_dir);
     }
 
@@ -2806,6 +2855,7 @@ mod tests {
         assert_eq!(outcome.frames, 25);
         assert!(run_dir.join("result.json").is_file());
         assert!(run_dir.join("frame.png").is_file());
+
         let _ = fs::remove_dir_all(&out_dir);
     }
 
@@ -3044,6 +3094,795 @@ mod tests {
         assert!(
             stale == quiet,
             "a peek pending from before the run replaced the end-of-run frame"
+        );
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[test]
+    fn floor_support_slabs_do_not_fail_simulations_while_real_obstacles_still_do() {
+        let floor_slab = NexusEnvObject {
+            id: "f1".into(),
+            name: "Lab floor front left".into(),
+            position_m: [-0.25, 1.5, -0.05],
+            dimensions_m: [3.5, 3.0, 0.05],
+            yaw_deg: 0.0,
+            movable: false,
+            friction: 0.65,
+            color: Some("light gray".into()),
+        };
+        let floor_cube = NexusEnvObject {
+            id: "c1".into(),
+            name: "Red floor cube".into(),
+            position_m: [0.35, -1.55, 0.0],
+            dimensions_m: [0.15, 0.15, 0.15],
+            yaw_deg: 25.0,
+            movable: true,
+            friction: 0.65,
+            color: Some("red".into()),
+        };
+        let pillar = NexusEnvObject {
+            id: "obs-1".into(),
+            name: "Steel pillar".into(),
+            position_m: [0.22, 0.22, 0.0],
+            dimensions_m: [0.22, 0.22, 0.75],
+            yaw_deg: 0.0,
+            movable: false,
+            friction: 0.75,
+            color: Some("red".into()),
+        };
+        assert!(is_floor_support_object(&floor_slab, 0.0));
+        assert!(is_floor_support_object(&floor_slab, -0.78));
+        assert!(!is_floor_support_object(&floor_cube, 0.0));
+        assert!(!is_floor_support_object(&pillar, 0.0));
+
+        // Full closed-loop Adora Nano run standing directly on tiled floor slabs inside a lab room.
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let urdf = root.join("data/adora_nano/adora_nano.urdf");
+        let out_dir = std::env::temp_dir().join(format!(
+            "dorobot-nexus-floor-slab-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&out_dir);
+        let prep_dir = out_dir.join("prepare");
+        let run_dir = out_dir.join("run");
+        let env_file = out_dir.join("nexus-env.json");
+
+        prepare_controller(
+            "Nano",
+            &urdf,
+            "Inspect the left shoulder with a small positive joint movement.",
+            "reference",
+            &prep_dir,
+            None,
+            Some(0.1),
+            None,
+            None,
+            None,
+        )
+        .expect("prepare_controller");
+
+        let room_env = NexusEnvironment {
+            gravity_z: 0.0,
+            friction: 0.65,
+            objects: vec![
+                floor_slab.clone(),
+                NexusEnvObject {
+                    id: "f2".into(),
+                    name: "Lab floor front right".into(),
+                    position_m: [-0.25, -1.5, -0.05],
+                    dimensions_m: [3.5, 3.0, 0.05],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.65,
+                    color: Some("light gray".into()),
+                },
+                NexusEnvObject {
+                    id: "w1".into(),
+                    name: "Left wall front".into(),
+                    position_m: [-0.27, 2.96, 0.0],
+                    dimensions_m: [3.46, 0.08, 2.8],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.65,
+                    color: Some("white".into()),
+                },
+                NexusEnvObject {
+                    id: "b1".into(),
+                    name: "Student lab pedestal 1".into(),
+                    position_m: [0.95, 1.12, 0.0],
+                    dimensions_m: [0.55, 0.74, 0.85],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.65,
+                    color: Some("blue".into()),
+                },
+                floor_cube,
+            ],
+        };
+        fs::write(&env_file, serde_json::to_vec_pretty(&room_env).unwrap()).unwrap();
+
+        let outcome = run_native_simulation(&NativeSimRequest {
+            robot: "Nano".into(),
+            urdf_path: urdf,
+            controller_path: prep_dir.join("controller.json"),
+            fixture: "standard".into(),
+            out_dir: run_dir.clone(),
+            bound_scene_path: None,
+            env_path: Some(env_file),
+            record_video: true,
+            record_fps: 20,
+            live_view: None,
+            cancel: None,
+            robot_trace: false,
+        })
+        .expect("lab room run succeeded");
+
+        assert!(
+            outcome.task_success,
+            "robot standing on floor slabs must pass: {}",
+            outcome.result_json
+        );
+        assert!(
+            outcome.result_json["environment_contacts"]
+                .as_object()
+                .is_some_and(|m| m.is_empty()),
+            "floor slabs must not trigger obstacle contacts: {}",
+            outcome.result_json["environment_contacts"]
+        );
+        let img = image::open(run_dir.join("frame.png")).expect("valid rendered PNG");
+        assert_eq!((img.width(), img.height()), (renderer::FRAME_WIDTH, renderer::FRAME_HEIGHT));
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn native_nexus3d_floating_base_pickup_drives_grasps_and_places_cube() {
+        pickup_with_video(false);
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn native_nexus3d_floating_base_pickup_pure_rgb_blind_with_video() {
+        pickup_with_video(true);
+    }
+
+    fn pickup_with_video(rgb_only: bool) {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let urdf = root.join("data/adora_nano/adora_nano.urdf");
+        let out_dir =
+            std::env::temp_dir().join(format!("dorobot-nexus-pickup-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&out_dir);
+        let prep_dir = out_dir.join("prepare");
+        let run_dir = out_dir.join("run");
+        let env_file = out_dir.join("nexus-env.json");
+
+        prepare_pickup_controller(
+            "Nano",
+            &urdf,
+            "Pick up the red floor cube and place it on the workbench table.",
+            "reference",
+            &prep_dir,
+            vec!["Red floor cube".into()],
+            vec!["Workbench table".into()],
+            Some("Pure-Rust floating-base pickup".into()),
+        )
+        .expect("prepare_pickup_controller");
+
+        if rgb_only {
+            let path = prep_dir.join("controller.json");
+            let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            config["rgb_only"] = json!(true);
+            config["color_order"] = json!("red");
+            for key in ["joint", "delta_rad", "target_objects"] {
+                config.as_object_mut().unwrap().remove(key);
+            }
+            atomic_write_json(&path, &config).unwrap();
+        }
+
+        // Nano-compatible workbench room: 0.44m tall table + 4cm dynamic Red floor cube
+        let pickup_env = NexusEnvironment {
+            gravity_z: -9.81,
+            friction: 0.75,
+            objects: vec![
+                NexusEnvObject {
+                    id: "floor-1".into(),
+                    name: "Lab floor".into(),
+                    position_m: [0.5, 0.0, -0.05],
+                    dimensions_m: [5.0, 5.0, 0.05],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.85,
+                    color: Some("light gray".into()),
+                },
+                NexusEnvObject {
+                    id: "table-1".into(),
+                    name: "Workbench table".into(),
+                    position_m: [0.25, 1.05, 0.0],
+                    dimensions_m: [1.10, 0.56, 0.44],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.85,
+                    color: Some("wood".into()),
+                },
+                NexusEnvObject {
+                    id: "cube-red".into(),
+                    name: "Red floor cube".into(),
+                    position_m: [0.68, 0.08, 0.0],
+                    dimensions_m: [0.04, 0.04, 0.04],
+                    yaw_deg: 0.0,
+                    movable: true,
+                    friction: 1.2,
+                    color: Some("red".into()),
+                },
+            ],
+        };
+        fs::write(&env_file, serde_json::to_vec_pretty(&pickup_env).unwrap()).unwrap();
+
+        let outcome = run_native_simulation(&NativeSimRequest {
+            robot: "Nano".into(),
+            urdf_path: urdf,
+            controller_path: prep_dir.join("controller.json"),
+            fixture: "standard".into(),
+            out_dir: run_dir.clone(),
+            bound_scene_path: None,
+            env_path: Some(env_file),
+            record_video: true,
+            record_fps: 5,
+            live_view: None,
+            cancel: None,
+            robot_trace: false,
+        })
+        .expect("pickup run succeeded");
+
+        eprintln!(
+            "[native pickup] passed={} steps={} cubes={} contacts={} err={:?}",
+            outcome.task_success,
+            outcome.steps,
+            outcome.result_json["cubes"],
+            outcome.result_json["environment_contacts"],
+            outcome.result_json["error"]
+        );
+        assert!(
+            outcome.result_json["cubes"]["Red floor cube"]["picked_up"]
+                .as_bool()
+                .unwrap_or(false),
+            "expected Red floor cube to be physically lifted: {}",
+            outcome.result_json
+        );
+        assert!(
+            outcome.task_success,
+            "expected floating-base pickup Passed: {}",
+            outcome.result_json
+        );
+        let record: Value =
+            serde_json::from_slice(&fs::read(run_dir.join("recording.json")).unwrap()).unwrap();
+        assert_eq!(
+            record["video_steps"].as_array().unwrap().last().unwrap(),
+            &json!(outcome.steps)
+        );
+        if rgb_only {
+            assert_eq!(outcome.result_json["perception_mode"], "onboard_rgb");
+            assert!(run_dir.join("actions.jsonl").is_file());
+            assert!(run_dir.join("calibration.json").is_file());
+        }
+        retain_video(&run_dir, if rgb_only { "pickup_rgb" } else { "pickup" });
+        if std::env::var_os("DOROBOT_KEEP_PICKUP_FRAMES").is_some() {
+            eprintln!("[native pickup] kept frames at {}", run_dir.display());
+        } else {
+            let _ = fs::remove_dir_all(&out_dir);
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn native_nexus3d_floating_base_pickup_two_cubes_side_by_side() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let urdf = root.join("data/adora_nano/adora_nano.urdf");
+        let out_dir = std::env::temp_dir().join(format!(
+            "dorobot-nexus-pickup-two-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&out_dir);
+        let prep_dir = out_dir.join("prepare");
+        let run_dir = out_dir.join("run");
+        let env_file = out_dir.join("nexus-env.json");
+
+        prepare_pickup_controller(
+            "Nano",
+            &urdf,
+            "Pick up the red floor cube and blue floor cube and place both side by side on the workbench table.",
+            "reference",
+            &prep_dir,
+            vec!["Red floor cube".into(), "Blue floor cube".into()],
+            vec!["Workbench table".into()],
+            Some("Pure-Rust floating-base two-cube pickup".into()),
+        )
+        .expect("prepare_pickup_controller");
+
+        let pickup_env = NexusEnvironment {
+            gravity_z: -9.81,
+            friction: 0.75,
+            objects: vec![
+                NexusEnvObject {
+                    id: "floor-1".into(),
+                    name: "Lab floor".into(),
+                    position_m: [0.5, 0.0, -0.05],
+                    dimensions_m: [5.0, 5.0, 0.05],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.85,
+                    color: Some("light gray".into()),
+                },
+                NexusEnvObject {
+                    id: "table-1".into(),
+                    name: "Workbench table".into(),
+                    position_m: [0.25, 1.05, 0.0],
+                    dimensions_m: [1.10, 0.56, 0.44],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.85,
+                    color: Some("wood".into()),
+                },
+                NexusEnvObject {
+                    id: "cube-red".into(),
+                    name: "Red floor cube".into(),
+                    position_m: [0.68, 0.08, 0.0],
+                    dimensions_m: [0.04, 0.04, 0.04],
+                    yaw_deg: 0.0,
+                    movable: true,
+                    friction: 1.2,
+                    color: Some("red".into()),
+                },
+                NexusEnvObject {
+                    id: "cube-blue".into(),
+                    name: "Blue floor cube".into(),
+                    position_m: [0.62, -0.32, 0.0],
+                    dimensions_m: [0.04, 0.04, 0.04],
+                    yaw_deg: 0.0,
+                    movable: true,
+                    friction: 1.2,
+                    color: Some("blue".into()),
+                },
+            ],
+        };
+        fs::write(&env_file, serde_json::to_vec_pretty(&pickup_env).unwrap()).unwrap();
+
+        let outcome = run_native_simulation(&NativeSimRequest {
+            robot: "Nano".into(),
+            urdf_path: urdf,
+            controller_path: prep_dir.join("controller.json"),
+            fixture: "standard".into(),
+            out_dir: run_dir,
+            bound_scene_path: None,
+            env_path: Some(env_file),
+            record_video: false,
+            record_fps: 5,
+            live_view: None,
+            cancel: None,
+            robot_trace: false,
+        })
+        .expect("two-cube pickup run succeeded");
+
+        eprintln!(
+            "[native two-cube pickup] passed={} steps={} cubes={} contacts={} err={:?}",
+            outcome.task_success,
+            outcome.steps,
+            outcome.result_json["cubes"],
+            outcome.result_json["environment_contacts"],
+            outcome.result_json["error"]
+        );
+        assert!(
+            outcome.task_success,
+            "expected two-cube floating-base pickup Passed: {}",
+            outcome.result_json
+        );
+        assert!(
+            outcome.result_json["environment_contacts"]
+                .as_object()
+                .is_some_and(|m| m.is_empty()),
+            "expected zero environment contacts: {}",
+            outcome.result_json["environment_contacts"]
+        );
+        let red = &outcome.result_json["cubes"]["Red floor cube"];
+        let blue = &outcome.result_json["cubes"]["Blue floor cube"];
+        assert!(red["picked_up"].as_bool().unwrap_or(false));
+        assert!(red["placed"].as_bool().unwrap_or(false));
+        assert!(blue["picked_up"].as_bool().unwrap_or(false));
+        assert!(blue["placed"].as_bool().unwrap_or(false));
+
+        let rx = red["final_pos_m"][0].as_f64().unwrap();
+        let ry = red["final_pos_m"][1].as_f64().unwrap();
+        let bx = blue["final_pos_m"][0].as_f64().unwrap();
+        let by = blue["final_pos_m"][1].as_f64().unwrap();
+        let sep = ((rx - bx).powi(2) + (ry - by).powi(2)).sqrt();
+        assert!(
+            sep > 0.045,
+            "expected side-by-side non-overlapping cubes (>0.045 m apart), got {:.4} m (red=[{:.3},{:.3}] blue=[{:.3},{:.3}])",
+            sep,
+            rx,
+            ry,
+            bx,
+            by
+        );
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[test]
+    fn native_nexus3d_pickup_school02_feasibility_and_zero_floor_contacts() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let urdf = root.join("data/adora_nano/adora_nano.urdf");
+        let out_dir = std::env::temp_dir().join(format!(
+            "dorobot-nexus-pickup-school02-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&out_dir);
+        let prep_dir = out_dir.join("prepare");
+        let run_dir = out_dir.join("run");
+        let env_file = out_dir.join("nexus-env.json");
+
+        prepare_pickup_controller(
+            "Nano",
+            &urdf,
+            "Pick up the red floor cube and place it on the center table placement surface.",
+            "reference",
+            &prep_dir,
+            vec!["Red floor cube".into()],
+            vec!["Center table placement surface".into()],
+            Some("School02 feasibility audit".into()),
+        )
+        .expect("prepare_pickup_controller");
+
+        // Reproduces School02's 4 tiled floor slabs, 0.93 m tall lab table, and 0.15 m cube.
+        let school02_env = NexusEnvironment {
+            gravity_z: -9.81,
+            friction: 0.65,
+            objects: vec![
+                NexusEnvObject {
+                    id: "f1".into(),
+                    name: "Lab floor front left".into(),
+                    position_m: [-0.25, 1.5, -0.05],
+                    dimensions_m: [3.5, 3.0, 0.05],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.65,
+                    color: Some("light gray".into()),
+                },
+                NexusEnvObject {
+                    id: "f2".into(),
+                    name: "Lab floor front right".into(),
+                    position_m: [-0.25, -1.5, -0.05],
+                    dimensions_m: [3.5, 3.0, 0.05],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.65,
+                    color: Some("light gray".into()),
+                },
+                NexusEnvObject {
+                    id: "f3".into(),
+                    name: "Lab floor back left".into(),
+                    position_m: [-3.75, 1.5, -0.05],
+                    dimensions_m: [3.5, 3.0, 0.05],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.65,
+                    color: Some("light gray".into()),
+                },
+                NexusEnvObject {
+                    id: "f4".into(),
+                    name: "Lab floor back right".into(),
+                    position_m: [-3.75, -1.5, -0.05],
+                    dimensions_m: [3.5, 3.0, 0.05],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.65,
+                    color: Some("light gray".into()),
+                },
+                NexusEnvObject {
+                    id: "table-center".into(),
+                    name: "Center table placement surface".into(),
+                    position_m: [0.0, 1.35, 0.0],
+                    dimensions_m: [1.4, 0.70, 0.93],
+                    yaw_deg: 0.0,
+                    movable: false,
+                    friction: 0.65,
+                    color: Some("wood".into()),
+                },
+                NexusEnvObject {
+                    id: "cube-red".into(),
+                    name: "Red floor cube".into(),
+                    position_m: [0.65, -0.45, 0.0],
+                    dimensions_m: [0.15, 0.15, 0.15],
+                    yaw_deg: 25.0,
+                    movable: true,
+                    friction: 0.65,
+                    color: Some("red".into()),
+                },
+            ],
+        };
+        fs::write(&env_file, serde_json::to_vec_pretty(&school02_env).unwrap()).unwrap();
+
+        let outcome = run_native_simulation(&NativeSimRequest {
+            robot: "Nano".into(),
+            urdf_path: urdf,
+            controller_path: prep_dir.join("controller.json"),
+            fixture: "standard".into(),
+            out_dir: run_dir,
+            bound_scene_path: None,
+            env_path: Some(env_file),
+            record_video: false,
+            record_fps: 5,
+            live_view: None,
+            cancel: None,
+            robot_trace: false,
+        })
+        .expect("School02 run returned honest feasibility outcome");
+
+        assert!(
+            !outcome.task_success,
+            "School02 0.15 m cube + 0.93 m table must fail honestly: {}",
+            outcome.result_json
+        );
+        assert!(
+            outcome.result_json["environment_contacts"]
+                .as_object()
+                .is_some_and(|m| m.is_empty()),
+            "tiled floor slabs must trigger zero false-positive contacts: {}",
+            outcome.result_json["environment_contacts"]
+        );
+        let err = outcome.result_json["error"].as_str().unwrap_or("");
+        assert!(
+            err.contains("0.085 m"),
+            "expected 0.085 m jaw opening diagnostic in error: {err}"
+        );
+        assert!(
+            err.contains("0.72 m"),
+            "expected 0.72 m arm reach diagnostic in error: {err}"
+        );
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn native_nexus3d_visual_approach_pure_rgb() {
+        let urdf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/adora_nano/adora_nano.urdf");
+        if !urdf.is_file() {
+            return;
+        }
+        let out_dir = std::env::temp_dir().join(format!(
+            "nexus_visual_approach_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let prep_dir = out_dir.join("prepare");
+        let run_dir = out_dir.join("run");
+        fs::create_dir_all(&prep_dir).unwrap();
+        let inspection = inspect_urdf("Nano", &urdf, &prep_dir).unwrap();
+        let ctrl = json!({
+            "kind": "visual-approach",
+            "robot": "Nano",
+            "joint": "left_j2_pitch",
+            "delta_rad": 0.10,
+            "color": "red",
+            "standoff_m": 0.45,
+            "task": "Approach the red floor cube using onboard RGB and stop 0.45 m away",
+            "provider": "reference",
+            "model_hash": inspection.model_hash,
+        });
+        atomic_write_json(&prep_dir.join("controller.json"), &ctrl).unwrap();
+
+        let t0 = Instant::now();
+        let outcome = run_native_simulation(&NativeSimRequest {
+            robot: "Nano".into(),
+            urdf_path: urdf,
+            controller_path: prep_dir.join("controller.json"),
+            fixture: "standard".into(),
+            out_dir: run_dir.clone(),
+            bound_scene_path: None,
+            env_path: None,
+            record_video: true,
+            record_fps: 5,
+            live_view: None,
+            cancel: None,
+            robot_trace: false,
+        })
+        .expect("visual-approach simulation completed");
+        let wall_s = t0.elapsed().as_secs_f64();
+        println!(
+            "VISUAL_APPROACH_RESULT: passed={} wall_s={:.2} steps={} final_dist_m={:.4} err_m={:.4} frames={} contacts={}",
+            outcome.task_success,
+            wall_s,
+            outcome.steps,
+            outcome.measured_delta,
+            (outcome.measured_delta - outcome.requested_delta).abs(),
+            outcome.result_json["video_frames"],
+            outcome.result_json["contacts"]
+        );
+        assert!(
+            outcome.task_success,
+            "pure-RGB visual-approach failed: {}",
+            outcome.result_json
+        );
+        assert!(
+            outcome.result_json["video_frames"].as_u64().unwrap_or(0) >= 20,
+            "expected recorded video frames: {}",
+            outcome.result_json
+        );
+        assert!(run_dir.join("camera/000000.png").is_file());
+        retain_video(&run_dir, "visual_approach");
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn native_nexus3d_g1_standing_reach() {
+        let urdf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/g1/g1.urdf");
+        if !urdf.is_file() {
+            return;
+        }
+        let out_dir = std::env::temp_dir().join(format!(
+            "nexus_g1_standing_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let prep_dir = out_dir.join("prepare");
+        let run_dir = out_dir.join("run");
+        fs::create_dir_all(&prep_dir).unwrap();
+        let inspection = inspect_urdf("G1", &urdf, &prep_dir).unwrap();
+        let ctrl = json!({
+            "kind": "standing-inspection",
+            "robot": "G1",
+            "joint": "left_shoulder_pitch_joint",
+            "delta_rad": 0.15,
+            "trunk_pitch_rad": 0.0,
+            "trunk_yaw_rad": 0.0,
+            "task": "Stand and track left_shoulder_pitch_joint by 0.15 rad",
+            "provider": "reference",
+            "model_hash": inspection.model_hash,
+        });
+        atomic_write_json(&prep_dir.join("controller.json"), &ctrl).unwrap();
+
+        let t0 = Instant::now();
+        let outcome = run_native_simulation(&NativeSimRequest {
+            robot: "G1".into(),
+            urdf_path: urdf,
+            controller_path: prep_dir.join("controller.json"),
+            fixture: "standard".into(),
+            out_dir: run_dir.clone(),
+            bound_scene_path: None,
+            env_path: None,
+            record_video: true,
+            record_fps: 5,
+            live_view: None,
+            cancel: None,
+            robot_trace: false,
+        })
+        .expect("G1 standing-inspection completed");
+        let wall_s = t0.elapsed().as_secs_f64();
+        println!(
+            "G1_STANDING_RESULT: passed={} wall_s={:.2} steps={} tilt_deg={} feet_steps={} err_rad={}",
+            outcome.task_success,
+            wall_s,
+            outcome.steps,
+            outcome.result_json["peak_tilt_deg"],
+            outcome.result_json["both_feet_loaded_steps"],
+            outcome.result_json["final_shoulder_error_rad"]
+        );
+        assert!(
+            outcome.task_success,
+            "G1 standing-inspection failed: {}",
+            outcome.result_json
+        );
+        // Also verify pure-Rust G1 ridge trainer directly on this fresh standing trial!
+        let train_dir = out_dir.join("train_reach");
+        let trained = trainers::train_g1_reach_checkpoint(&run_dir, None, &train_dir)
+            .expect("G1 ridge trainer succeeded on live trial");
+        assert!(trained["reach_checkpoint"].is_string());
+        retain_video(&run_dir, "g1_standing");
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn native_nexus3d_g1_standing_impact_recovery_with_video() {
+        let urdf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/g1/g1.urdf");
+        if !urdf.is_file() {
+            return;
+        }
+        let out_dir = std::env::temp_dir().join(format!(
+            "nexus_g1_impact_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let prep_dir = out_dir.join("prepare");
+        let run_dir = out_dir.join("run");
+        fs::create_dir_all(&prep_dir).unwrap();
+        let inspection = inspect_urdf("G1", &urdf, &prep_dir).unwrap();
+        let ctrl = json!({
+            "kind": "standing-inspection",
+            "robot": "G1",
+            "joint": "left_shoulder_pitch_joint",
+            "delta_rad": 0.10,
+            "trunk_pitch_rad": 0.0,
+            "trunk_yaw_rad": 0.0,
+            "task": "Stand, absorb frontal torso impact, and track left_shoulder_pitch_joint by 0.10 rad",
+            "provider": "reference",
+            "model_hash": inspection.model_hash,
+        });
+        atomic_write_json(&prep_dir.join("controller.json"), &ctrl).unwrap();
+
+        let t0 = Instant::now();
+        let outcome = run_native_simulation(&NativeSimRequest {
+            robot: "G1".into(),
+            urdf_path: urdf,
+            controller_path: prep_dir.join("controller.json"),
+            fixture: "impact".into(),
+            out_dir: run_dir.clone(),
+            bound_scene_path: None,
+            env_path: None,
+            record_video: true,
+            record_fps: 5,
+            live_view: None,
+            cancel: None,
+            robot_trace: true,
+        })
+        .expect("G1 impact recovery completed");
+        let wall_s = t0.elapsed().as_secs_f64();
+        println!(
+            "G1_IMPACT_RESULT: passed={} wall_s={:.2} tilt_deg={} feet={} err={} frames={} dist={}",
+            outcome.task_success,
+            wall_s,
+            outcome.result_json["peak_tilt_deg"],
+            outcome.result_json["both_feet_loaded_steps"],
+            outcome.result_json["final_shoulder_error_rad"],
+            outcome.result_json["video_frames"],
+            outcome.result_json["disturbance"]
+        );
+        let vframes = outcome.result_json["video_frames"].as_u64().unwrap_or(0);
+        assert!(
+            vframes >= 20,
+            "expected >=20 recorded G1 frames, got {vframes}"
+        );
+        assert!(run_dir.join("camera/000000.png").is_file());
+        assert!(run_dir.join("impact-contacts.json").is_file());
+        assert!(run_dir.join("robot-trace.jsonl").is_file());
+        let rec: Value =
+            serde_json::from_slice(&fs::read(run_dir.join("recording.json")).unwrap()).unwrap();
+        assert_eq!(rec["video_frames"].as_u64(), Some(vframes));
+        assert!(rec["fps"].as_u64().is_some());
+        let traj: Value =
+            serde_json::from_slice(&fs::read(run_dir.join("trajectory.json")).unwrap()).unwrap();
+        assert!(traj.is_array(), "trajectory.json must be top-level array");
+        assert!(
+            outcome.result_json["both_feet_loaded_steps"]
+                .as_u64()
+                .unwrap()
+                >= 1500
+        );
+        assert!(outcome.result_json["peak_tilt_deg"].as_f64().unwrap() < 20.0);
+        let contacts: Vec<Value> =
+            serde_json::from_slice(&fs::read(run_dir.join("impact-contacts.json")).unwrap())
+                .unwrap();
+        assert!(!contacts.is_empty());
+        assert!(contacts.iter().all(|hit| hit["body"] == "disturbance_block"
+            && hit["robot_link"].as_str().unwrap().contains("torso")));
+        assert!(
+            outcome.result_json["disturbance"]["recovered_step"]
+                .as_u64()
+                .unwrap()
+                > contacts.last().unwrap()["step"].as_u64().unwrap()
+        );
+        retain_video(&run_dir, "g1_impact");
+        assert!(
+            outcome.task_success,
+            "G1 standing impact recovery failed: {}",
+            outcome.result_json
         );
         let _ = fs::remove_dir_all(&out_dir);
     }

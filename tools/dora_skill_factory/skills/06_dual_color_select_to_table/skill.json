@@ -1,0 +1,82 @@
+{
+  "id": "06_dual_color_select_to_table",
+  "title": "Multi-Color Selective Pick-and-Place: Green Cube to Table (Red & Blue Distractors)",
+  "outer_agent": "antigravity",
+  "passed": true,
+  "solved_on_round": 1,
+  "sim_time_s": 44.909998996183276,
+  "wall_time_s": 300.32,
+  "ticks": 4491,
+  "video_frames": 224,
+  "dora_nodes": [
+    "arena_node",
+    "perception_node",
+    "motion_node",
+    "skill_node"
+  ],
+  "checks": [
+    {
+      "detail": "'Green Cube' on 'Wood Table'=true (xyz=[0.029,0.829,0.459], top_z=0.440), peak_lift=0.669m (req>=0.15)",
+      "measured": {
+        "lift_m": 0.6686725690960884,
+        "on_surface": true,
+        "peak_z_m": 0.6882400512695312,
+        "xyz_m": [
+          0.029013020917773247,
+          0.8289461135864258,
+          0.45949462056159973
+        ]
+      },
+      "name": "green_cube_on_wood_table",
+      "passed": true,
+      "type": "object_on_surface"
+    },
+    {
+      "detail": "'Red Cube' xyz=[0.520,-0.260,0.019] in x=[0.46,0.58], y=[-0.32,-0.20]",
+      "measured": {
+        "xyz_m": [
+          0.5199846029281616,
+          -0.2599226236343384,
+          0.019494542852044106
+        ]
+      },
+      "name": "red_distractor_untouched",
+      "passed": true,
+      "type": "object_in_zone"
+    },
+    {
+      "detail": "'Blue Cube' xyz=[0.800,0.280,0.019] in x=[0.74,0.86], y=[0.22,0.34]",
+      "measured": {
+        "xyz_m": [
+          0.7999989986419678,
+          0.2800109386444092,
+          0.019494278356432915
+        ]
+      },
+      "name": "blue_distractor_untouched",
+      "passed": true,
+      "type": "object_in_zone"
+    },
+    {
+      "detail": "0 forbidden static obstacle contacts",
+      "measured": {
+        "all_contacts": {},
+        "forbidden_contacts": {}
+      },
+      "name": "zero_table_contacts",
+      "passed": true,
+      "type": "zero_contacts"
+    },
+    {
+      "detail": "wheel_guard ok=true, tilt_deg=0.12",
+      "measured": {
+        "ok": true,
+        "supported_ticks": 822,
+        "tilt_deg": 0.11600503232812019
+      },
+      "name": "upright_supported",
+      "passed": true,
+      "type": "wheel_guard_ok"
+    }
+  ]
+}

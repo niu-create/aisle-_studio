@@ -1,0 +1,90 @@
+{
+  "id": "03_sort_two_zones",
+  "title": "Hybrid Dual-Modality Sort: Grasp Red Cube to Table + Push Yellow Crate to East Zone",
+  "outer_agent": "antigravity",
+  "passed": true,
+  "solved_on_round": 14,
+  "sim_time_s": 107.44999759830534,
+  "wall_time_s": 604.3,
+  "ticks": 10745,
+  "video_frames": 536,
+  "dora_nodes": [
+    "arena_node",
+    "perception_node",
+    "motion_node",
+    "skill_node"
+  ],
+  "checks": [
+    {
+      "detail": "'Red Cube' on 'Wood Table'=true (xyz=[0.055,0.837,0.459], top_z=0.440), peak_lift=0.669m (req>=0.15)",
+      "measured": {
+        "lift_m": 0.6686467304825783,
+        "on_surface": true,
+        "peak_z_m": 0.688215434551239,
+        "xyz_m": [
+          0.05500325560569763,
+          0.8368346095085144,
+          0.45949500799179077
+        ]
+      },
+      "name": "red_cube_on_wood_table",
+      "passed": true,
+      "type": "object_on_surface"
+    },
+    {
+      "detail": "'Yellow Crate' moved dist=0.378m (dx=+0.372, dy=+0.063; req dist>=0.28)",
+      "measured": {
+        "distance_m": 0.37764550858628326,
+        "dx_m": 0.37234675884246826,
+        "dy_m": 0.06303983926773071,
+        "final_xyz": [
+          1.0923515558242798,
+          -0.2769605219364166,
+          0.054493557661771774
+        ],
+        "initial_xyz": [
+          0.7200047969818115,
+          -0.34000036120414734,
+          0.04962865635752678
+        ]
+      },
+      "name": "yellow_crate_moved",
+      "passed": true,
+      "type": "object_moved_by"
+    },
+    {
+      "detail": "'Yellow Crate' xyz=[1.092,-0.277,0.054] in x=[0.92,1.80], y=[-0.75,0.20]",
+      "measured": {
+        "xyz_m": [
+          1.0923515558242798,
+          -0.2769605219364166,
+          0.054493557661771774
+        ]
+      },
+      "name": "yellow_crate_in_east_zone",
+      "passed": true,
+      "type": "object_in_zone"
+    },
+    {
+      "detail": "0 forbidden static obstacle contacts",
+      "measured": {
+        "all_contacts": {},
+        "forbidden_contacts": {}
+      },
+      "name": "zero_table_contacts",
+      "passed": true,
+      "type": "zero_contacts"
+    },
+    {
+      "detail": "wheel_guard ok=true, tilt_deg=0.09",
+      "measured": {
+        "ok": true,
+        "supported_ticks": 2013,
+        "tilt_deg": 0.0905336131562129
+      },
+      "name": "upright_supported",
+      "passed": true,
+      "type": "wheel_guard_ok"
+    }
+  ]
+}

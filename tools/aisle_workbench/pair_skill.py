@@ -28,7 +28,7 @@ def stages(rows):
     return result
 
 
-def run(request):
+def run(request, fresh=False):
     if not isinstance(request,dict) or set(request)!={'frame','white_xy_m','black_xy_m'} or request['frame']!='room_center':
         raise ValueError('Use room_center and both block centres, in metres')
     white,black = request['white_xy_m'],request['black_xy_m']
@@ -44,10 +44,11 @@ def run(request):
     stack=mission.get('stack')
     if bool(stack) != ('stack' in ref) or (stack and ref['stack'] != stack):
         raise ValueError('Mission and reference differ')
+    if fresh: exact=False
     if exact:
         answer=ref
     else:
-        sys.path.insert(0,str(ROOT/'runtime'))
+        if not fresh: sys.path.insert(0,str(ROOT/'runtime'))
         from room_transfer import simulate,layout,WHITE,BLACK
         doc=json.loads((ROOT/'scene-task.json').read_bytes())
         for item in doc['scene']['instances']:
@@ -69,10 +70,16 @@ def run(request):
 
 
 def main():
+    global ROOT
+    fresh = len(sys.argv)==3 and sys.argv[1]=='--octos' and Path(__file__).name!='skill.py'
+    if fresh:
+        ROOT=Path(sys.argv.pop()).resolve()
+        here=Path(__file__).resolve().parent
+        sys.path[:0]=[str(here),str(here/'mobile_room')]
     octos=sys.argv[1:]==['--octos']
     try:
         raw=sys.stdin.buffer.read() if octos else Path(sys.argv[1]).read_bytes()
-        answer=run(json.loads(raw))
+        answer=run(json.loads(raw), fresh=fresh)
     except Exception as exc:
         answer=dict(status='invalid_request_or_runtime',execution_authorized=False,reason=str(exc))
     ok=answer['status'] in ('simulation_reference','simulation_passed')

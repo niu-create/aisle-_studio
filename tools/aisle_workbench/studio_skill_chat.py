@@ -112,7 +112,7 @@ def simulate(package, req, dual=False):
     if manifest["name"] != skill or [t["name"] for t in manifest["tools"]] != [tool]:
         raise ValueError("技能清单不匹配。")
     # Same interpreter as Studio. No shell command, path or program supplied by GPT.
-    proc = subprocess.run([sys.executable, "-I", "-B", str(package / "runtime/skill.py"), "--octos"],
+    proc = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).with_name("dual_skill.py" if dual else "pair_skill.py")), "--octos", str(package)],
                           input=json.dumps(req, allow_nan=False).encode(), capture_output=True,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                           timeout=65, cwd=package)
@@ -187,8 +187,46 @@ def select_bin(live, skills):
     return simulate_bin(skills / SKILL, plan)
 
 
+def cylinder_demo(state):
+    import time
+    from types import SimpleNamespace
+    here=Path(__file__).resolve().parent
+    sys.path.insert(0,str(here/'mobile_room'))
+    from run import run, save
+    root=state/'aisle'
+    survey=root/'survey'
+    folder=survey/'scenes/scene-nano-rod120-case160'
+    versions=[p for p in folder.glob('*.json') if p.stem.isdigit()]
+    if not versions:
+        return reply("没有找到圆柱入盒房间。","请先导入并保存该场景。")
+    scene=json.loads(max(versions,key=lambda p:int(p.stem)).read_bytes())
+    assets=[]
+    for obj in scene['instances']:
+        ref=obj['asset']
+        if not re.fullmatch(r'[\w-]+',ref['id']) or type(ref['revision']) is not int:
+            raise ValueError('场景资产编号无效')
+        assets.append(json.loads((survey/'assets'/ref['id']/(str(ref['revision'])+'.json')).read_bytes()))
+    name=next(i['name'] for i in scene['instances'] if i['id']=='object-nano-rod120')
+    doc=dict(schema='aisle-studio-task-v2',robot='Nano',scene=scene,assets=assets,target_objects=[name],
+             target_surfaces=[],parameters=dict(task_mode='cylinder_into_box',pickup_instance='object-nano-rod120'),
+             instruction="从入口出发，将黑色圆柱放进开口盒",record_video=True,video_fps=20)
+    out=root/f'{time.time_ns()}-Nano-run'
+    out.mkdir()
+    p=out/'scene-task.json'
+    save(p,doc)
+    ok=run(SimpleNamespace(scene=p,out=out,model_dir=here.parents[1]/'data/adora_nano',
+                           no_video=False,dual=False,pair=False,stationary=False))
+    result=json.loads((out/'result.json').read_bytes())
+    save(root/'octos-trial.json',out.name)
+    error=result['placements'][0]['error_m']*1000
+    return reply(f"Nexus3D 圆柱入盒通过，距盒中心 {error:.1f} 毫米。" if ok else "圆柱入盒未通过。",
+                 "在证据页查看整机与夹爪近景。",status="simulation_passed" if ok else "simulation_failed")
+
+
 def respond(payload, state, skills, chat_only=False, *, live=False):
     text = str(payload.get("text", "")).strip()
+    if not live and not chat_only and text in ("运行圆柱入盒仿真","运行圆柱入盒示例","圆柱入盒仿真"):
+        return cylinder_demo(state)
     history = payload.get("history", [])[-4:]
     if live and chat_only:
         raise ValueError("对话模式冲突。")

@@ -29,32 +29,30 @@ class TransferTest(unittest.TestCase):
         path = out / "scene.json"
         path.write_text(json.dumps(task), encoding="utf8")
         scene = GraspScene(path)
-        step = transfer.mj.mj_step
+        step = transfer.native.run_world
 
-        def disturb(model, data):
-            # Disturb the final hold after an unsupported lift has already succeeded.
-            if drop and data.time >= 6.38:
-                data.xfrc_applied[model.body("cube").id, 0] = 12.
-            step(model, data)
+        def disturb(bodies, path):
+            # Open both contact pads 0.2 s before the end of the hold.
+            if drop:
+                for pads in path[-10:]:
+                    pads[0][1] -= .05
+                    pads[1][1] += .05
+            return step(bodies, path)
 
-        with patch.object(transfer.mj, "mj_step", disturb):
+        with patch.object(transfer.native, "run_world", disturb):
             return transfer.run(MODEL, out, video=False, scene=scene)
 
     def test_start_pose_matches_each_arm(self):
-        for arm in ("left", "right"):
+        for arm in ("left","right"):
             with self.subTest(arm=arm):
-                model, _ = transfer.recipe(MODEL, arm=arm)
-                data = transfer.mj.MjData(model)
-                data.qpos[:6] = transfer.folded_start(model, arm)
-                transfer.mj.mj_forward(model, data)
-                wrist = data.body(f"{arm}_wrist_housing").xpos
-                height = data.site("tcp").xpos[2] - wrist[2]
-                if arm == "left":
-                    self.assertGreater(height, 0.095)
+                model=transfer.native.make_arm(MODEL,arm)
+                q=transfer.native.parked(model)
+                height=model.tcp(q)[2]-model.fk(q)[arm+"_wrist_housing"][2,3]
+                self.assertTrue((q >= model.lo).all() and (q <= model.hi).all())
+                if arm=="left":
+                    self.assertGreater(height,0.095)
                 else:
-                    self.assertAlmostEqual(height, -0.096951, places=5)
-                    self.assertTrue((data.qpos[:6] >= model.jnt_range[:6, 0]).all())
-                    self.assertTrue((data.qpos[:6] <= model.jnt_range[:6, 1]).all())
+                    self.assertAlmostEqual(height,-0.096951,places=5)
 
     def test_rectangular_box_held_until_end(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -100,16 +98,15 @@ class TransferTest(unittest.TestCase):
                 self.assertLess(max(positions) - min(positions), 1e-8)
 
     def test_empty_grasp_cannot_be_delivered(self):
-        recipe = transfer.recipe
+        step = transfer.native.run_world
 
-        def misplaced(folder):
-            model, limits = recipe(folder)
-            model.qpos0[model.joint("cube_free").qposadr[0]] += 0.060
-            return model, limits
+        def misplaced(bodies, path):
+            bodies[1]['pos'][0] += .060
+            return step(bodies,path)
 
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch.object(transfer, "recipe", misplaced),
+            patch.object(transfer.native, "run_world", misplaced),
         ):
             out = Path(tmp)
             result = transfer.run(MODEL, out, video=False)

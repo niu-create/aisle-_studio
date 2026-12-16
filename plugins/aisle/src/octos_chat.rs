@@ -917,6 +917,7 @@ script_mod! {
 
                 demo_card := OctosCard{
                     width: Fill height: Fit
+                    q_rod := QuickActionBtn{text: "圆柱入盒 · Nexus3D"}
                     q_bin := QuickActionBtn{text: "右臂入盒 · 测试 Skill"}
                     q_live_bin := QuickActionBtn{text: "右臂入盒 · 查看实机计划"}
                     q_demo := QuickActionBtn{text: "右臂叠放示例"}
@@ -1189,6 +1190,7 @@ impl Widget for OctosSkillPane {
             (ids!(btn_mode), OctosChatAction::Mode(StudioMode::Simulate)),
             (ids!(btn_live_mode), OctosChatAction::Mode(StudioMode::Hardware)),
             (ids!(q_live_bin), OctosChatAction::PrepareBin),
+            (ids!(q_rod), OctosChatAction::Simulate("运行圆柱入盒仿真".into())),
             (ids!(q_bin), OctosChatAction::Simulate("运行右臂入盒仿真".into())),
             (ids!(q_demo), OctosChatAction::Simulate("运行右臂叠放示例".into())),
             (ids!(q_dual), OctosChatAction::Simulate("运行双臂叠放示例".into())),
@@ -1260,6 +1262,7 @@ impl Widget for OctosSkillPane {
                     (ids!(btn_hardware), frame::Themed::Both),
                     (ids!(hardware_note), frame::Themed::Text),
                     (ids!(q_demo), frame::Themed::Both),
+                    (ids!(q_rod), frame::Themed::Both),
                     (ids!(q_dual), frame::Themed::Both),
                     (ids!(quick_card), frame::Themed::Bg),
                     (ids!(quick_title), frame::Themed::Text),
@@ -1700,6 +1703,8 @@ impl PluginPanel for OctosSkillPanel {
         let live = self.studio && self.mode == StudioMode::Hardware;
         self.root.widget(cx, ids!(q_live_bin)).set_visible(cx, live);
         self.root.button(cx, ids!(q_live_bin)).set_enabled(cx, live && !self.busy);
+        self.root.widget(cx, ids!(q_rod)).set_visible(cx, self.studio && !live);
+        self.root.button(cx, ids!(q_rod)).set_enabled(cx, !live && !self.busy);
         self.root.widget(cx, ids!(q_bin)).set_visible(cx, self.studio && !live);
         self.root.button(cx, ids!(q_bin)).set_enabled(cx, !live && !self.busy);
         let can_test = live && self.plan_ready && !self.busy;

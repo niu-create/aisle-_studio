@@ -11,7 +11,6 @@ impl Panel {
         transfer: bool,
         mobile: bool,
     ) {
-        self.sync_grasp_mode(cx, w, true);
         if !self.providers_checked {
             self.providers_checked = true;
             let has_agent = has_cli("codex") || has_cli("claude") || has_cli("octos");

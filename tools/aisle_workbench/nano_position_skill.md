@@ -31,4 +31,4 @@ description: 根据标定后的黑块与落点中心坐标，预测 Adora Nano �
     python nano_position_skill.py fit --train train --urdf ../../data/adora_nano/adora_nano.urdf --feedback real-feedback --out model-v2.json
     python nano_position_batch.py --model model-v2.json --seed 41258 --count 30 --out evaluation-v2
 
-首次训练省略 --feedback。新版本可以复跑固定测试集作对照；针对测试结果调参后，再留一批新位置作最终验收。simulated trials 的 observations.json 保存关节、指令、物块和接触轨迹。程序使用 MuJoCo 独立评分，模型根据输入坐标预测关键帧；实机测试由接收端反馈。此版本只覆盖示例桌面局部区域，改变物块朝向、桌高或机器型号后应单独采集和验证。
+首次训练省略 --feedback。新版本可以复跑固定测试集作对照；针对测试结果调参后，再留一批新位置作最终验收。simulated trials 的 observations.json 保存关节、指令、物块和接触轨迹。程序使用 Nexus3D CPU 独立评分，模型根据输入坐标预测关键帧；实机测试由接收端反馈。此版本只覆盖示例桌面局部区域，改变物块朝向、桌高或机器型号后应单独采集和验证。

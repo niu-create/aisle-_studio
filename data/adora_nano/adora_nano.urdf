@@ -44,9 +44,10 @@
   </material>
   <link name="base_link">
     <inertial>
-      <origin xyz="-0.00482 -0.004363 0.124638" rpy="0 0 0"/>
-      <mass value="5.987692"/>
-      <inertia ixx="0.162143326" ixy="0.001853346" ixz="0.007045481" iyy="0.110515552" iyz="0.000351892" izz="0.167827992"/>
+      <!-- Includes 5.0 kg bottom chassis ballast plate (0.22x0.22x0.03 m at z=0.020 m) via parallel-axis theorem -->
+      <origin xyz="-0.002627 -0.002378 0.077022" rpy="0 0 0"/>
+      <mass value="10.987692"/>
+      <inertia ixx="0.212570197" ixy="0.001796046" ixz="0.008419711" iyy="0.160953858" iyz="0.001595827" izz="0.208276495"/>
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -1117,7 +1118,7 @@
     <child link="left_upper_arm" />
     <origin xyz="0 0 0" rpy="0 0 0" />
     <axis xyz="0 0 -1" />
-    <limit lower="-1.544329" upper="1.544329" effort="1.86" velocity="5.45" />
+    <limit lower="-2.61799387799" upper="2.61799387799" effort="1.86" velocity="5.45" />
     <dynamics damping="0.341834862385" friction="0.02" />
   </joint>
   <joint name="left_j2_pitch" type="revolute">
@@ -1125,7 +1126,7 @@
     <child link="left_forearm" />
     <origin xyz="0.0415107 0 -0.07155" rpy="1.5707963 0.2426688 -3.0685345" />
     <axis xyz="0 0 -1" />
-    <limit lower="-1.913341" upper="1.913341" effort="1.86" velocity="5.45" />
+    <limit lower="-2.61799387799" upper="2.61799387799" effort="1.86" velocity="5.45" />
     <dynamics damping="0.341834862385" friction="0.02" />
   </joint>
   <joint name="left_j3_pitch" type="revolute">
@@ -1133,7 +1134,7 @@
     <child link="left_wrist_pitch" />
     <origin xyz="0.1364994 0 2.5e-05" rpy="0 0 -2.8989239" />
     <axis xyz="0 0 -1" />
-    <limit lower="1.625184" upper="1.629184" effort="1.86" velocity="5.45" />
+    <limit lower="-2.61799387799" upper="2.61799387799" effort="1.86" velocity="5.45" />
     <dynamics damping="0.341834862385" friction="0.02" />
   </joint>
   <joint name="left_j4_pitch" type="revolute">
@@ -1141,7 +1142,7 @@
     <child link="left_wrist_roll" />
     <origin xyz="0.1571 0 -2.5e-05" rpy="0 0 0" />
     <axis xyz="0 0 -1" />
-    <limit lower="-1.744562" upper="1.744562" effort="1.86" velocity="5.45" />
+    <limit lower="-2.61799387799" upper="2.61799387799" effort="1.86" velocity="5.45" />
     <dynamics damping="0.341834862385" friction="0.02" />
   </joint>
   <joint name="left_j5_roll" type="revolute">
@@ -1149,7 +1150,7 @@
     <child link="left_wrist_housing" />
     <origin xyz="0.0504 0 0.003" rpy="-1.5707963 1.3333611 1.5707963" />
     <axis xyz="0 0 -1" />
-    <limit lower="0.036359" upper="0.040359" effort="1.86" velocity="5.45" />
+    <limit lower="-2.61799387799" upper="2.61799387799" effort="1.86" velocity="5.45" />
     <dynamics damping="0.341834862385" friction="0.02" />
   </joint>
   <joint name="left_tool_mount_fixed" type="fixed">
@@ -1172,7 +1173,7 @@
     <child link="right_upper_arm"/>
     <origin xyz="0 0 0" rpy="0 0 0"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-1.304969" upper="1.304969" effort="1.86" velocity="5.45"/>
+    <limit lower="-2.61799387799" upper="2.61799387799" effort="1.86" velocity="5.45"/>
     <dynamics damping="0.341834862385" friction="0.02"/>
   </joint>
   <joint name="right_j2_pitch" type="revolute">
@@ -1180,7 +1181,7 @@
     <child link="right_forearm"/>
     <origin xyz="0.0415107 0 -0.07155" rpy="-1.5707963 0.2426688 3.0685345"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-1.670913" upper="1.670913" effort="1.86" velocity="5.45"/>
+    <limit lower="-2.61799387799" upper="2.61799387799" effort="1.86" velocity="5.45"/>
     <dynamics damping="0.341834862385" friction="0.02"/>
   </joint>
   <joint name="right_j3_pitch" type="revolute">
@@ -1188,7 +1189,7 @@
     <child link="right_wrist_pitch"/>
     <origin xyz="0.1364994 0 2.5e-05" rpy="0 0 2.8989239"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-1.726150" upper="1.726150" effort="1.86" velocity="5.45"/>
+    <limit lower="-2.61799387799" upper="2.61799387799" effort="1.86" velocity="5.45"/>
     <dynamics damping="0.341834862385" friction="0.02"/>
   </joint>
   <joint name="right_j4_pitch" type="revolute">
@@ -1196,7 +1197,7 @@
     <child link="right_wrist_roll"/>
     <origin xyz="0.1571 0 -2.5e-05" rpy="0 0 0"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-1.762207" upper="1.762207" effort="1.86" velocity="5.45"/>
+    <limit lower="-2.61799387799" upper="2.61799387799" effort="1.86" velocity="5.45"/>
     <dynamics damping="0.341834862385" friction="0.02"/>
   </joint>
   <joint name="right_j5_roll" type="revolute">
@@ -1204,7 +1205,7 @@
     <child link="right_wrist_housing"/>
     <origin xyz="0.0504 0 0.003" rpy="1.5707963 1.3333611 -1.5707963"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-1.993128" upper="1.993128" effort="1.86" velocity="5.45"/>
+    <limit lower="-2.61799387799" upper="2.61799387799" effort="1.86" velocity="5.45"/>
     <dynamics damping="0.341834862385" friction="0.02"/>
   </joint>
   <joint name="right_tool_mount_fixed" type="fixed">

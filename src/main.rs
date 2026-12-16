@@ -638,8 +638,7 @@ impl App {
             "aisle_run.live_cadence_rate",
             "aisle_run.run_record_video",
             "aisle_run.run_record_fps",
-            "aisle_task.grasp_mode", "aisle_run.grasp_mode", "aisle_run.fixed_right_grasp", "aisle_run.scene_right_grasp",
-            "aisle_run.entrance_demo", "aisle_run.grasp_video", "aisle_run.pair_demo", "aisle_run.dual_demo",
+            "aisle_run.dora_mode",
             "aisle_run.sneak_btn",
             "aisle_task.binding_status",
             "aisle_task.detail",
@@ -2837,7 +2836,7 @@ impl App {
                1) If the scene is missing objects or surfaces needed for the task, add them at their STARTING positions using add_object.\n\
                2) Emit bind_task to save & bind the task to the active scene (target_objects, target_surfaces, and criteria are all optional), AND emit prepare_task to synthesize the robot controller so the UI reports 'Ready to run'.\n\
                3) Only emit start_simulation if the user explicitly asked to run/start the simulation now; otherwise stop after prepare_task.\n\
-             - For an explicit request to run the Nano dual-arm block simulation (双臂搬运), emit only run_dual_transfer. It uses the bound room, left picks white and waits, right picks black, release left then right, automatically export a simulation Skill on success. A 放置台 selects stacking, otherwise side-by-side. No hardware. For definition only, bind_task with 双臂搬运 in the instruction without running.\n\
+             - For requests to simulate dual-arm transfer, explain that this requires a dedicated Dora scenario and must not be substituted with single-arm pickup. No hardware. For definition only, bind_task with 双臂搬运 in the instruction without running.\n\
              - Use move_object ONLY when the user explicitly asks to edit/reposition props or obstacles in the scene layout.\n\
              - Tasks and Scenes both support full CRUD (create, edit/save revision, select, delete) with unique names.\n\
              Action directives (emit on their own lines using exact JSON syntax):\n\
@@ -3133,25 +3132,14 @@ impl App {
                 }
                 "run_dual_transfer" => {
                     self.navigate("aisle_run");
-                    self.backend.dispatch(Intent::Aisle(AisleAction::DualTransfer));
-                    let active = self.backend.aisle().is_some_and(|w| w.running_room_navigation());
                     self.agent_feed.push(AgentFeedItem::Tool {
                         name: "run_dual_transfer()".into(),
-                        detail: if active {
-                            "双臂仿真已启动，左臂抓白块，右臂抓黑块。通过后在「证据」打开双臂 Skill 目录。".into()
-                        } else {
-                            self.backend.aisle().and_then(|w| w.error.clone()).unwrap_or_else(|| "请先选择 Nano 并绑定双块房间任务。".into())
-                        },
-                        warn: !active,
+                        detail: "官方仿真未配置当前双臂任务。请在 Dora 技能工厂定义双臂场景和验收条件，未启动其他任务。".into(),
+                        warn: true,
                     });
                     return;
                 }
                 "start_simulation" => {
-                    if self.backend.aisle().is_some_and(|w| w.dual_task_bound()) {
-                        self.navigate("aisle_run");
-                        self.backend.dispatch(Intent::Aisle(AisleAction::DualTransfer));
-                        return;
-                    }
                     self.persist_nexus_environment();
                     self.update_bound_status();
                     let controller_ready = self.backend.aisle().is_some_and(|w| {
@@ -4179,7 +4167,7 @@ impl App {
                 self.ui.label(cx, ids!(aisle_run.ready_robot)).set_text(cx, &robot_line);
                 self.ui.label(cx, ids!(aisle_run.ready_scene)).set_text(cx, &scene_line);
                 self.ui.label(cx, ids!(aisle_run.ready_task)).set_text(cx, &task_line);
-                if w.prepared.is_some() && !controller_matches && !w.dual_task_bound() {
+                if w.prepared.is_some() && !controller_matches {
                     frame::set_button_enabled(cx, &self.ui.widget(cx, ids!(aisle_run.start_run)), false);
                 }
             }
@@ -4289,8 +4277,13 @@ impl App {
                         "aisle_task.revise_codex",
                         "aisle_task.detail",
                         "aisle_run.start_run",
-                        "aisle_task.grasp_mode", "aisle_run.grasp_mode", "aisle_run.fixed_right_grasp", "aisle_run.scene_right_grasp",
-                        "aisle_run.entrance_demo", "aisle_run.grasp_video", "aisle_run.pair_demo", "aisle_run.dual_demo",
+                        "aisle_run.dora_mode",
+                        "aisle_run.run_status",
+                        "aisle_run.dora_factory_pane.df_status",
+                        "aisle_run.dora_factory_pane.df_summary",
+                        "aisle_run.dora_factory_pane.df_arena_status",
+                        "aisle_run.dora_factory_pane.df_start_arena",
+                        "aisle_run.dora_factory_pane.df_replay_btn",
                         "aisle_run.stop_run",
                         "aisle_run.open_evidence",
                         "aisle_run.experiment_mode",

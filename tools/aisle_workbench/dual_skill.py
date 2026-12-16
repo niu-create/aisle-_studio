@@ -101,7 +101,7 @@ def extract_dual(trial, result, doc, mission, rows):
     return plan, ('dual_transfer', mission['input_sha256'])
 
 
-def run(request):
+def run(request, fresh=False):
     require(isinstance(request, dict) and set(request)=={'frame','white_xy_m','black_xy_m'}
             and request['frame']=='room_center', 'Use room_center, white_xy_m and black_xy_m')
     white, black = request['white_xy_m'], request['black_xy_m']
@@ -116,11 +116,11 @@ def run(request):
             and len(mission['joint_names'])==12, 'Invalid dual-arm reference')
     reply = dict(simulation_only=True, execution_authorized=False, frame='room_center', arm='dual',
                  task_mode='dual_transfer', yaw_deg=-90, joint_order=mission['joint_names'])
-    if white == ref['white_xy_m'] and black == ref['black_xy_m']:
+    if not fresh and white == ref['white_xy_m'] and black == ref['black_xy_m']:
         return dict(reply, status='simulation_reference', plan=ref)
     if not (.24<=white[0]<=1.14 and .12<=white[1]<=.49 and .25<=black[0]<=1.12 and -.43<=black[1]<=-.16):
         return dict(reply, status='outside_test_region')
-    sys.path.insert(0,str(ROOT/'runtime'))
+    if not fresh: sys.path.insert(0,str(ROOT/'runtime'))
     from dual_transfer import simulate, layout, WHITE, BLACK
     doc = json.loads(scene)
     for obj in doc['scene']['instances']:
@@ -136,10 +136,16 @@ def run(request):
 
 
 def main():
+    global ROOT
+    fresh = len(sys.argv)==3 and sys.argv[1]=='--octos' and Path(__file__).name!='skill.py'
+    if fresh:
+        ROOT=Path(sys.argv.pop()).resolve()
+        here=Path(__file__).resolve().parent
+        sys.path[:0]=[str(here),str(here/'mobile_room')]
     octos = sys.argv[1:]==['--octos']
     try:
         raw = sys.stdin.buffer.read() if octos else Path(sys.argv[1]).read_bytes()
-        answer = run(json.loads(raw))
+        answer = run(json.loads(raw), fresh=fresh)
     except Exception as exc:
         answer = dict(status='invalid_request_or_runtime', execution_authorized=False, reason=str(exc))
     ok = answer['status'] in ('simulation_reference','simulation_passed')

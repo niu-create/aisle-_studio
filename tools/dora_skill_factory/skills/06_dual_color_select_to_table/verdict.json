@@ -1,0 +1,159 @@
+{
+  "checks": [
+    {
+      "detail": "'Green Cube' on 'Wood Table'=true (xyz=[0.043,0.840,0.459], top_z=0.440), peak_lift=0.669m (req>=0.15)",
+      "measured": {
+        "lift_m": 0.6691966131329536,
+        "on_surface": true,
+        "peak_z_m": 0.6887640953063965,
+        "xyz_m": [
+          0.04306170344352722,
+          0.8403729796409607,
+          0.45949509739875793
+        ]
+      },
+      "name": "green_cube_on_wood_table",
+      "passed": true,
+      "type": "object_on_surface"
+    },
+    {
+      "detail": "'Red Cube' xyz=[0.520,-0.260,0.019] in x=[0.46,0.58], y=[-0.32,-0.20]",
+      "measured": {
+        "xyz_m": [
+          0.5199872255325317,
+          -0.25992855429649353,
+          0.019495025277137756
+        ]
+      },
+      "name": "red_distractor_untouched",
+      "passed": true,
+      "type": "object_in_zone"
+    },
+    {
+      "detail": "'Blue Cube' xyz=[0.800,0.280,0.019] in x=[0.74,0.86], y=[0.22,0.34]",
+      "measured": {
+        "xyz_m": [
+          0.7999995946884155,
+          0.28000926971435547,
+          0.01949390582740307
+        ]
+      },
+      "name": "blue_distractor_untouched",
+      "passed": true,
+      "type": "object_in_zone"
+    },
+    {
+      "detail": "0 forbidden static obstacle contacts",
+      "measured": {
+        "all_contacts": {},
+        "forbidden_contacts": {}
+      },
+      "name": "zero_table_contacts",
+      "passed": true,
+      "type": "zero_contacts"
+    },
+    {
+      "detail": "wheel_guard ok=true, tilt_deg=0.02, peak_tilt_deg=0.12 @tick 2020 (req < 5.0)",
+      "measured": {
+        "ok": true,
+        "peak_tilt_deg": 0.12281582809756116,
+        "peak_tilt_tick": 2020,
+        "supported_ticks": 931,
+        "tilt_deg": 0.015486973958597017
+      },
+      "name": "upright_supported",
+      "passed": true,
+      "type": "wheel_guard_ok"
+    }
+  ],
+  "command_calls": 99,
+  "eval": {
+    "base": {
+      "xyz_m": [
+        0.2544809877872467,
+        0.36217987537384033,
+        0.03360996022820473
+      ],
+      "yaw_deg": 88.53916394826966,
+      "yaw_rad": 1.5452999278603679
+    },
+    "command_calls": 99,
+    "contacts": {},
+    "cubes_on_table": 1,
+    "cubes_total": 3,
+    "dynamic_objects": {
+      "Blue Cube": {
+        "initial_xyz_m": [
+          0.8000713586807251,
+          0.28000134229660034,
+          0.019563693553209305
+        ],
+        "max_z_m": 0.019563693553209305,
+        "on_table": null,
+        "xyz_m": [
+          0.7999995946884155,
+          0.28000926971435547,
+          0.01949390582740307
+        ]
+      },
+      "Green Cube": {
+        "initial_xyz_m": [
+          0.5800672769546509,
+          0.1400042325258255,
+          0.01956748217344284
+        ],
+        "max_z_m": 0.6887640953063965,
+        "on_table": "Wood Table",
+        "xyz_m": [
+          0.04306170344352722,
+          0.8403729796409607,
+          0.45949509739875793
+        ]
+      },
+      "Red Cube": {
+        "initial_xyz_m": [
+          0.5200709104537964,
+          -0.2599971890449524,
+          0.01956390216946602
+        ],
+        "max_z_m": 0.01956390216946602,
+        "on_table": null,
+        "xyz_m": [
+          0.5199872255325317,
+          -0.25992855429649353,
+          0.019495025277137756
+        ]
+      }
+    },
+    "sim_time_s": 40.449999095872045,
+    "static_objects": [
+      {
+        "dimensions_m": [
+          0.76,
+          0.5,
+          0.44
+        ],
+        "name": "Wood Table",
+        "position_m": [
+          0.22,
+          0.98,
+          0.0
+        ],
+        "top_z_m": 0.44
+      }
+    ],
+    "tick": 4045,
+    "wheel_guard": {
+      "ok": true,
+      "peak_tilt_deg": 0.12281582809756116,
+      "peak_tilt_tick": 2020,
+      "supported_ticks": 931,
+      "tilt_deg": 0.015486973958597017
+    }
+  },
+  "ok": true,
+  "passed": true,
+  "sim_time_s": 40.449999095872045,
+  "task_success": true,
+  "tick": 4045
+}

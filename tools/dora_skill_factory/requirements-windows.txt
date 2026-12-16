@@ -1,0 +1,5 @@
+dora-rs==0.4.1
+dora-rs-cli==0.4.1
+pyarrow>=14
+numpy
+imageio-ffmpeg>=0.5

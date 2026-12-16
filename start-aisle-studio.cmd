@@ -1,6 +1,11 @@
 @echo off
 setlocal
 set "BASE=%~dp0"
+set "DOROBOT_STUDIO_SOURCE_ROOT=%BASE%."
+set "DOROBOT_DORA_PYTHON=%BASE%.venv-aisle\Scripts\python.exe"
+set "DOROBOT_DORA_BIN=%BASE%.venv-aisle\Scripts\dora.exe"
+set "PATH=%BASE%.venv-aisle\Scripts;%PATH%"
+set "PYTHONUTF8=1"
 if not defined OCTOS_HOME if exist "%BASE%..\octos\runtime-state\" set "OCTOS_HOME=%BASE%..\octos\runtime-state"
 if not defined AISLE_OCTOS_BIN if exist "%BASE%..\octos\runtime-v2.1.0-rc.1\octos.exe" set "AISLE_OCTOS_BIN=%BASE%..\octos\runtime-v2.1.0-rc.1\octos.exe"
 set "DOROBOT_AISLE_ROOT=%BASE%..\aisle-workbench-runtime"

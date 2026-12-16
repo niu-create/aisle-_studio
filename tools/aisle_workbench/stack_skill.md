@@ -9,7 +9,7 @@ description: "为 Nano 右臂规划两次搬运。先将白色方块放上放置
 
 ## 调用
 
-解压后在技能目录执行 `python runtime/skill.py example-request.json`。Octos 调用工具 `nano_stack_transfer`，输入为示例中的 JSON，读取返回值中的 output 字符串并解析为 JSON。示例点位可直接查询。改变拾取点时需要 Python 3.12 和 `python -m pip install -r requirements.txt`，程序会重新运行 MuJoCo 仿真。
+解压后在技能目录执行 `python runtime/skill.py example-request.json`。Octos 调用工具 `nano_stack_transfer`，输入为示例中的 JSON，读取返回值中的 output 字符串并解析为 JSON。示例点位可直接查询。改变拾取点时需要 Python 3.12 和 `python -m pip install -r requirements.txt`，程序会重新运行 Nexus3D CPU（随包程序仅适用于相同操作系统和架构） 仿真。
 
 - frame 为 room_center，原点为房间中心，向内为 +X，向左为 +Y。所有长度用米表示，关节角用弧度表示。
 - white_xy_m 和 black_xy_m 为白块及黑块的水平中心。白块在地面，边长 0.06。黑块尺寸为 0.03 × 0.02 × 0.03，置于 0.12 × 0.10 × 0.05 的小箱上，与小箱同中心。

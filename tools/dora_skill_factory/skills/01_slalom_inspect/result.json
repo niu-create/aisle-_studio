@@ -1,0 +1,121 @@
+{
+  "checks": [
+    {
+      "detail": "robot->'Yellow Beacon' dist=0.430m (req [0.25,0.58]), bearing=2.3deg (req <= Some(25.0))",
+      "measured": {
+        "bearing_deg": 2.344086271756725,
+        "dist_m": 0.43041412315142435,
+        "object_xyz": [
+          1.62,
+          0.25,
+          0.09
+        ],
+        "robot_xy": [
+          1.4646248817443848,
+          -0.1513911932706833
+        ]
+      },
+      "name": "inspect_yellow_beacon",
+      "passed": true,
+      "type": "robot_near_object"
+    },
+    {
+      "detail": "0 forbidden static obstacle contacts",
+      "measured": {
+        "all_contacts": {},
+        "forbidden_contacts": {}
+      },
+      "name": "zero_wall_contacts",
+      "passed": true,
+      "type": "zero_contacts"
+    },
+    {
+      "detail": "wheel_guard ok=true, tilt_deg=0.08, peak_tilt_deg=0.12 @tick 5131 (req < 5.0)",
+      "measured": {
+        "ok": true,
+        "peak_tilt_deg": 0.11886628633829203,
+        "peak_tilt_tick": 5131,
+        "supported_ticks": 805,
+        "tilt_deg": 0.08219344509328635
+      },
+      "name": "upright_supported",
+      "passed": true,
+      "type": "wheel_guard_ok"
+    }
+  ],
+  "command_calls": 169,
+  "eval": {
+    "base": {
+      "xyz_m": [
+        1.4646248817443848,
+        -0.1513911932706833,
+        0.03370156139135361
+      ],
+      "yaw_deg": 66.49491682419658,
+      "yaw_rad": 1.1605552344220018
+    },
+    "command_calls": 169,
+    "contacts": {},
+    "cubes_on_table": 0,
+    "cubes_total": 0,
+    "dynamic_objects": {},
+    "sim_time_s": 59.10999867878854,
+    "static_objects": [
+      {
+        "dimensions_m": [
+          0.14,
+          0.86,
+          0.52
+        ],
+        "name": "Center Barrier Wall",
+        "position_m": [
+          0.78,
+          0.2,
+          0.0
+        ],
+        "top_z_m": 0.52
+      },
+      {
+        "dimensions_m": [
+          0.14,
+          0.56,
+          0.52
+        ],
+        "name": "North Wing Wall",
+        "position_m": [
+          0.78,
+          0.96,
+          0.0
+        ],
+        "top_z_m": 0.52
+      },
+      {
+        "dimensions_m": [
+          0.12,
+          0.12,
+          0.18
+        ],
+        "name": "Yellow Beacon",
+        "position_m": [
+          1.62,
+          0.25,
+          0.0
+        ],
+        "top_z_m": 0.18
+      }
+    ],
+    "tick": 5911,
+    "wheel_guard": {
+      "ok": true,
+      "peak_tilt_deg": 0.11886628633829203,
+      "peak_tilt_tick": 5131,
+      "supported_ticks": 805,
+      "tilt_deg": 0.08219344509328635
+    }
+  },
+  "ok": true,
+  "passed": true,
+  "sim_time_s": 59.10999867878854,
+  "task_success": true,
+  "tick": 5911
+}

@@ -1,6 +1,74 @@
 //! Run tab (local simulation, remote worker fleet, and Experiments mode) synchronization.
 use super::*;
 
+fn duration_text(seconds: f64) -> String {
+    let s = seconds.round().max(0.0) as u64;
+    format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+fn run_message(running: bool, elapsed: Option<f64>, progress: &serde_json::Value,
+               result: &serde_json::Value, zh: bool) -> String {
+    let t = elapsed.map(duration_text).unwrap_or_default();
+    if running {
+        let step = progress["step"].as_u64().unwrap_or(0);
+        let limit = progress["total_steps"].as_u64().unwrap_or(0);
+        let seconds = elapsed.unwrap_or(0.0);
+        let mut msg = if zh { format!("运行中 · 实际用时 {t}") } else { format!("Running · elapsed {t}") };
+        if step == 0 || limit == 0 {
+            msg.push_str(if zh { "\n等待仿真进度…" } else { "\nWaiting for simulation steps…" });
+        } else if step >= limit {
+            msg.push_str(if zh { "\n已达步数上限，正在结算…" } else { "\nStep limit reached · finalizing…" });
+        } else {
+            let percent = step.saturating_mul(100) / limit;
+            if zh { msg.push_str(&format!("\n已用步数 {step}/{limit} · {percent}%")); }
+            else { msg.push_str(&format!("\nSteps {step}/{limit} · {percent}%")); }
+            if seconds >= 3.0 && step >= 20 {
+                let left = duration_text(seconds * (limit - step) as f64 / step as f64);
+                if zh { msg.push_str(&format!("\n约 {left} 到上限，可提前结束")); }
+                else { msg.push_str(&format!("\n~{left} to limit · may end early")); }
+            }
+        }
+        return msg;
+    }
+    if result.is_null() { return if zh { "未运行" } else { "Idle" }.into(); }
+    let label = match (result["outcome"].as_str(),result["task_success"].as_bool(),zh) {
+        (Some("Stopped"),_,true) => "已停止 · 未完成",
+        (Some("Stopped"),_,false) => "Stopped · incomplete",
+        (Some("Worker error"),_,true) => "运行出错",
+        (Some("Worker error"),_,false) => "Run error",
+        (_,Some(true),true) => "已结束 · 通过",
+        (_,Some(true),false) => "Finished · passed",
+        (_,Some(false),true) => "已结束 · 未通过",
+        (_,Some(false),false) => "Finished · failed",
+        (_,None,true) => "已结束 · 未评分",
+        (_,None,false) => "Finished · unscored",
+    };
+    if elapsed.is_some() {
+        if zh {format!("{label}\n实际用时 {t} · 详见证据")} else {format!("{label}\nElapsed {t} · See Evidence")}
+    } else if zh {format!("上次运行 · {label}")} else {format!("Last run · {label}")}
+}
+
+#[cfg(test)]
+mod run_message_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn progress_is_a_budget_and_never_a_verdict() {
+        let p = json!({"step":1900,"total_steps":7600});
+        let msg = run_message(true,Some(60.),&p,&json!({"task_success":true}),true);
+        assert!(msg.contains("25%") && msg.contains("03:00") && !msg.contains("通过"));
+        assert!(run_message(true,Some(1.),&json!({"step":0}),&json!(null),true).contains("等待"));
+        assert!(run_message(true,Some(2.),&json!({"step":30,"total_steps":30}),&json!(null),true).contains("结算"));
+        for (receipt,label) in [(json!({"outcome":"Stopped"}),"已停止"),
+                                (json!({"outcome":"Worker error"}),"运行出错"),
+                                (json!({"task_success":false}),"未通过"),
+                                (json!({"task_success":true}),"已结束 · 通过")] {
+            let last = run_message(false,Some(61.),&p,&receipt,true);
+            assert!(last.contains(label) && !last.contains("上限") && last.contains("01:01"));
+        }
+    }
+}
+
 impl Panel {
     pub(crate) fn fleet(&mut self, cx: &mut Cx, w: &Workbench) {
         let caps = &w.fleet["capabilities"];
@@ -131,15 +199,18 @@ impl Panel {
     }
 
     pub(crate) fn run(&mut self, cx: &mut Cx, w: &Workbench) {
-        self.root.widget(cx, ids!(normal_run)).set_visible(cx, !self.experiment_open);
+        let normal = !self.experiment_open && !self.dora_factory_open;
+        self.root.widget(cx, ids!(normal_run)).set_visible(cx, normal);
         self.root.widget(cx, ids!(experiment_pane)).set_visible(cx, self.experiment_open);
+        self.root.widget(cx, ids!(dora_factory_pane)).set_visible(cx, self.dora_factory_open);
         for (id, selected) in [
-            (ids!(local_run) as &[LiveId], !self.experiment_open),
+            (ids!(local_run) as &[LiveId], normal),
             (ids!(experiment_mode), self.experiment_open),
+            (ids!(dora_mode), self.dora_factory_open),
         ] {
             frame::sync_nav_button(cx, &self.root.widget(cx, id), selected, frame::light_mode());
         }
-        self.root.widget(cx, ids!(workers)).set_visible(cx, !self.experiment_open);
+        self.root.widget(cx, ids!(workers)).set_visible(cx, normal);
         self.root.button(cx, ids!(workers)).set_text(
             cx,
             if w.workers_open { "Local simulation" } else { "Remote worker" },
@@ -149,7 +220,9 @@ impl Panel {
         self.label(
             cx,
             ids!(run_heading),
-            if self.experiment_open {
+            if self.dora_factory_open {
+                "Dora Skill Factory"
+            } else if self.experiment_open {
                 "Repeat experiment"
             } else if w.workers_open {
                 "Remote worker"
@@ -157,26 +230,11 @@ impl Panel {
                 "Live simulation"
             },
         );
-        let is_nano = w.robot == dorobot_studio_core::api::aisle::Robot::Nano;
-        self.root.widget(cx, ids!(fixed_right_grasp)).set_visible(cx, is_nano && !self.experiment_open && !w.workers_open);
-        self.root.widget(cx, ids!(scene_left_grasp)).set_visible(cx,is_nano && !self.experiment_open && !w.workers_open);
-        self.sync_grasp_mode(cx, w, !self.experiment_open && !w.workers_open);
-        let demo = self.root.button(cx, ids!(entrance_demo));
-        self.root.widget(cx, ids!(entrance_demo)).set_visible(cx, is_nano && !self.experiment_open && !w.workers_open);
-        demo.set_enabled(cx, !w.busy());
-        demo.set_text(cx, if dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese {
-            "门口抓取 Demo"
-        } else { "Entry pick demo" });
-        let left = self.root.button(cx, ids!(scene_left_grasp));
-        left.set_enabled(cx,is_nano && !w.busy());
-        left.set_text(cx, if dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese {"左臂试抓"} else {"Left pick"});
-        let scene_btn = self.root.button(cx, ids!(scene_right_grasp));
-        self.root.widget(cx, ids!(scene_right_grasp)).set_visible(cx,is_nano && !self.experiment_open && !w.workers_open);
-        scene_btn.set_enabled(cx,is_nano && !w.busy());
-        scene_btn.set_text(cx, if dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese {if w.mobile_grasp == Some(true) {"运行 · 导航并抓取"} else {"运行 · 原地夹取"}} else if w.mobile_grasp == Some(true) {"Navigate and pick"} else {"Run stationary pick"});
-        let btn = self.root.button(cx, ids!(fixed_right_grasp));
-        btn.set_enabled(cx, is_nano && !w.busy());
-        btn.set_text(cx, if dorobot_studio_core::i18n::language() == dorobot_studio_core::i18n::Language::Chinese { "固定工位试抓" } else { "Fixed pick" });
+        if self.dora_factory_open {
+            self.label(cx, ids!(context_label), "AISLE · Dora 0.4.1   /   Skill Factory");
+            self.root.dora_factory_pane(cx, ids!(dora_factory_pane)).update(cx);
+            return;
+        }
         if self.experiment_open {
             self.label(cx, ids!(context_label), "AISLE · Nexus   /   Experiments");
             self.root.experiment_pane(cx, ids!(experiment_pane)).update(cx, w);
@@ -214,9 +272,7 @@ impl Panel {
             self.root.widget(cx, ids!(live_off_hint)).set_visible(cx, false);
             self.root.widget(cx, ids!(camera)).set_visible(cx, true);
         }
-        let dual_task = is_nano && !w.busy() && w.dual_task_bound();
-        let scene_mode = dual_task || (is_nano && w.mobile_grasp.is_some());
-        let needs_controller = !scene_mode && !w.workers_open && w.prepared.is_none() && !w.busy() && w.progress.is_null();
+        let needs_controller = !w.workers_open && w.prepared.is_none() && !w.busy() && w.progress.is_null();
         self.root.widget(cx, ids!(row)).set_visible(cx, !needs_controller);
         self.root.widget(cx, ids!(empty_run)).set_visible(cx, needs_controller);
         self.root
@@ -334,27 +390,12 @@ impl Panel {
             mode == LiveViewMode::Live,
         );
 
-        self.root.widget(cx, ids!(grasp_bar)).set_visible(cx, is_nano);
-        let policy = self.root.button(cx, ids!(grasp_video));
-        policy.set_enabled(cx, !w.busy());
-        policy.set_text(cx, match (zh, w.grasp_video) {
-            (true,"next") => "抓取 3D · 仅下次", (true,"off") => "抓取 · 仅轨迹",
-            (true,_) => "抓取 3D · 每次", (false,"next") => "Grasp 3D · Next only",
-            (false,"off") => "Grasp · Data only", _ => "Grasp 3D · All",
-        });
-        let dual = self.root.button(cx, ids!(dual_demo));
-        dual.set_enabled(cx, is_nano && !w.busy());
-        dual.set_text(cx, if zh { "双臂搬运 + Skill" } else { "Dual arms + Skill" });
-        let pair = self.root.button(cx, ids!(pair_demo));
-        pair.set_enabled(cx, is_nano && !w.busy());
-        pair.set_text(cx, if zh { "右臂 · 白→黑" } else { "White → black" });
-
-        // Controller traces are separate from grasp recordings.
+        // Per-task Evidence video trace toggle & FPS right on the Run inspector too.
         self.root.button(cx, ids!(run_record_video)).set_text(
             cx,
             match (zh, w.record_video) {
-                (true, true) => "控制器录像 · 开启",
-                (true, false) => "控制器录像 · 关闭",
+                (true, true) => "视频轨迹 · 开启",
+                (true, false) => "视频轨迹 · 关闭",
                 (false, true) => "Video trace · On",
                 (false, false) => "Video trace · Off",
             },
@@ -379,10 +420,7 @@ impl Panel {
             w.record_video && !w.busy(),
         );
 
-        let camera_title_text = if w.running_room_navigation() {
-            if zh { "整机仿真 · 正在生成全程回放".to_owned() }
-            else { "Mobile pick · rendering full replay".to_owned() }
-        } else if mobile {
+        let camera_title_text = if mobile && w.progress["live_window"].is_null() {
             "Onboard head camera · RGB".to_owned()
         } else {
             let win_name = match (zh, win) {
@@ -462,9 +500,7 @@ impl Panel {
         self.label(
             cx,
             ids!(measure_label),
-            if w.running_room_navigation() {
-                if zh { "整机移动夹取" } else { "Mobile pick" }
-            } else if transfer || mobile {
+            if transfer || mobile {
                 "Task telemetry"
             } else if standing {
                 "Balance & joint telemetry"
@@ -472,29 +508,35 @@ impl Panel {
                 "Measured joint response"
             },
         );
-        let text = if w.running_room_navigation() && w.progress["arm"] == "dual" {
-            if zh { "双臂仿真 · 左臂抓白块并持稳，右臂取黑块。依次放下，验证通过后生成双臂 Skill。".into() }
-            else { "Simulating dual-arm transfer. Exporting a Skill after both placements pass.".into() }
-        } else if w.running_room_navigation() {
-            if zh {
-                "正在仿真导航、停靠和右臂抓取。\n完成后自动打开「证据」，从起点回放整机运动和腕部画面。".into()
+        let text = if transfer {
+            let lang = dorobot_studio_core::i18n::language();
+            let zh = lang == dorobot_studio_core::i18n::Language::Chinese;
+            let step = w.progress["step"].as_u64().unwrap_or(1);
+            let sim_s = step.saturating_sub(1) as f64 * 0.01;
+            let state = w.progress["state"].as_str().unwrap_or("Starting");
+            let target = w.progress["color"].as_str().unwrap_or("Target");
+            let picked = w.progress["cubes_picked"].as_u64();
+            let placed = w.progress["cubes_placed"].as_u64();
+            let total = w.progress["cubes_total"].as_u64();
+            if let (Some(picked), Some(placed), Some(total)) = (picked, placed, total) {
+                let backend = match w.progress["backend"].as_str() {
+                    Some("metal") => "Nexus3D · Apple Metal",
+                    Some("cpu") => "Nexus3D · CPU",
+                    _ => "Nexus3D Native",
+                };
+                let contacts = w.progress["env_contacts"].as_u64().unwrap_or(0);
+                if zh {
+                    format!(
+                        "{state} · 目标 {target}\n引擎：{backend}\n已抓起：{picked}/{total} · 已放稳：{placed}/{total}\n仿真时间：{sim_s:.1} s · 障碍碰撞：{contacts}"
+                    )
+                } else {
+                    format!(
+                        "{state} · {target}\nEngine: {backend}\nLifted: {picked}/{total} · Placed: {placed}/{total}\nSimulated: {sim_s:.1} s · Obstacle contacts: {contacts}"
+                    )
+                }
             } else {
-                "Simulating navigation, docking and pickup. Evidence will open with full robot and wrist views.".into()
+                format!("{target} · {state}\n{sim_s:.1} s simulated")
             }
-        } else if !w.busy() && matches!(w.evidence["kind"].as_str(), Some("nano-room-mobile-pick" | "nano-room-stationary-pick" | "nano-right-fixed-transfer" | "nano-right-scene-transfer" | "nano-right-scene-probe" | "nano-left-scene-transfer")) {
-            fixed_grasp_summary(&w.evidence, lang)
-        } else if dual_task {
-            if zh { "双臂搬运 · 左白右黑 · 有放置台时叠放，无放置台时并排。".into() }
-            else { "Left white, right black. Stack with a platform, otherwise place side by side.".into() }
-        } else if scene_mode && !w.busy() {
-            if w.mobile_grasp == Some(true) { "移动夹取 · 从场景起点导航至选定物块，再从上方夹起。".into() } else { "原地夹取 · 在场景起点执行右臂任务。".into() }
-        } else if transfer {
-            format!(
-                "{} · {}\n{:.1} s simulated",
-                w.progress["color"].as_str().unwrap_or("Target"),
-                w.progress["state"].as_str().unwrap_or("Starting"),
-                w.progress["step"].as_u64().unwrap_or(1).saturating_sub(1) as f64 * 0.01
-            )
         } else if mobile {
             let distance = w.progress["distance_m"]
                 .as_f64()
@@ -572,6 +614,35 @@ impl Panel {
                     "{status_line}\n\nEngine: {backend}\nJoint: {joint}\nTarget: {target:+.4} rad\nMeasured: {angle:+.5} rad\nError: {err:+.5} rad\nPhysics steps: {step} / {total_steps}{env_line}"
                 )
             }
+        } else if w.plan["kind"] == "table-transfer" {
+            let lang = dorobot_studio_core::i18n::language();
+            let objs: Vec<&str> = w.plan["target_objects"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            let surfs: Vec<&str> = w.plan["target_surfaces"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            let objs_s = if objs.is_empty() {
+                "Auto-detected floor cubes".to_owned()
+            } else {
+                objs.join(", ")
+            };
+            let surf_s = if surfs.is_empty() {
+                "Target table".to_owned()
+            } else {
+                surfs.join(", ")
+            };
+            if lang == dorobot_studio_core::i18n::Language::Chinese {
+                format!(
+                    "就绪 · Nexus3D 纯 Rust 浮点基座抓取放桌\n抓取目标：{objs_s}\n放置桌面：{surf_s}\n点击“开始运行”执行物理底盘导航 + 机械臂抓取仿真。"
+                )
+            } else {
+                format!(
+                    "Ready · Nexus3D Native Floating-Base Pick & Place\nTargets: {objs_s}\nSurface: {surf_s}\nClick Start run to execute full-body navigation and grasp physics."
+                )
+            }
         } else {
             let lang = dorobot_studio_core::i18n::language();
             let joint = w.plan["joint"].as_str().unwrap_or("left_j2_pitch");
@@ -582,14 +653,31 @@ impl Panel {
                 format!("Ready · Nexus3D Native\nJoint: {joint}\nTarget: {target:+.3} rad\nClick Start run to execute closed-loop physics.")
             }
         };
-        self.label(cx, ids!(detail), &text);
+        let active = w.running_local_trial();
+        let msg = run_message(active, w.trial_elapsed().map(|t| t.as_secs_f64()),
+                              &w.progress, &w.live_receipt, zh);
+        self.label(cx, ids!(run_status), &msg);
+        let detail = if !active && !w.live_receipt.is_null() {
+            let reason = w.live_receipt["reason"].as_str().unwrap_or_default();
+            if w.live_receipt["outcome"] == "Stopped" {
+                if zh { "已手动停止。画面为最后一帧。".into() } else { "Stopped by operator. Showing last frame.".into() }
+            } else if !reason.is_empty() && w.live_receipt["task_success"] != true {
+                reason.chars().take(180).collect()
+            } else if !w.progress.is_null() {
+                let last = if zh { "最后采样" } else { "Last sample" };
+                format!("{last}\n{text}")
+            } else { String::new() }
+        } else if active && w.progress.is_null() {
+            if zh { "正在初始化 Nexus3D…".into() } else { "Starting Nexus3D…".into() }
+        } else { text };
+        self.label(cx, ids!(detail), &detail);
         self.root
             .button(cx, ids!(start_run))
-            .set_enabled(cx, !w.busy() && (scene_mode || w.prepared.is_some()));
+            .set_enabled(cx, !w.busy() && w.prepared.is_some());
         self.root
             .widget(cx, ids!(stop_run))
             .set_visible(cx, w.busy());
-        let has_result = !w.busy() && w.evidence["task_success"].is_boolean();
+        let has_result = !w.busy() && !w.live_receipt.is_null();
         let light = frame::light_mode();
         let promote_start: f64 = if has_result { 0.0 } else { 1.0 };
         let mut start_w = self.root.widget(cx, ids!(start_run));
@@ -599,18 +687,7 @@ impl Panel {
         });
         self.root.button(cx, ids!(start_run)).set_text(
             cx,
-            match (is_nano, w.mobile_grasp, zh) {
-                (_, _, true) if dual_task => "运行双臂搬运并生成 Skill",
-                (_, _, false) if dual_task => "Run dual arms + Skill",
-                (true, Some(true), true) => "按当前场景导航抓取",
-                (true, Some(true), false) => "Navigate and pick",
-                (true, Some(false), true) => "按当前场景原地抓取",
-                (true, Some(false), false) => "Stationary pick",
-                (true, None, true) if w.plan["joint"].is_string() => "开始关节测试",
-                (true, None, false) if w.plan["joint"].is_string() => "Start joint test",
-                _ if has_result => "Run again",
-                _ => "Start run",
-            },
+            if active { if zh { "运行中…" } else { "Running…" } } else if has_result { "Run again" } else { "Start run" },
         );
         self.root
             .widget(cx, ids!(open_evidence))

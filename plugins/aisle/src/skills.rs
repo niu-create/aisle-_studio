@@ -2,7 +2,7 @@
 use super::*;
 use dorobot_studio_core::runtime;
 use serde_json::Value;
-use std::{io::Write, process::Stdio, sync::mpsc};
+use std::sync::mpsc;
 
 #[derive(Default)]
 pub(super) struct Skills {
@@ -36,37 +36,19 @@ impl Panel {
         self.skills.pending = Some(rx);
         self.skills.error.clear();
         std::thread::spawn(move || {
-            let result = (|| {
-                let mut cmd = dorobot_studio_core::api::aisle::python_command(&root)
-                    .map_err(|e| e.to_string())?;
-                let mut child = cmd
-                    .arg(root.join("tools/aisle_workbench/spec_catalog.py"))
-                    .arg(operation)
-                    .args(["--robot", robot.name(), "--state"])
-                    .arg(state)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .map_err(|e| e.to_string())?;
-                if let Some(pin) = pin {
-                    child
-                        .stdin
-                        .take()
-                        .ok_or("Missing skill selection pipe")?
-                        .write_all(pin.to_string().as_bytes())
-                        .map_err(|e| e.to_string())?;
-                }
-                let out = child.wait_with_output().map_err(|e| e.to_string())?;
-                if !out.status.success() {
-                    return Err(String::from_utf8_lossy(&out.stderr)
-                        .lines()
-                        .last()
-                        .unwrap_or("Skill library unavailable")
-                        .to_owned());
-                }
-                serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
-            })();
+            let result = match operation {
+                "select" => pin
+                    .as_ref()
+                    .ok_or_else(|| "Missing skill selection".to_owned())
+                    .and_then(|p| {
+                        dorobot_studio_core::api::spec_catalog::select(&root, &state, robot.name(), p)
+                            .map_err(|e| e.to_string())
+                    }),
+                "clear" => dorobot_studio_core::api::spec_catalog::clear(&root, &state, robot.name())
+                    .map_err(|e| e.to_string()),
+                _ => dorobot_studio_core::api::spec_catalog::list(&root, &state, robot.name())
+                    .map_err(|e| e.to_string()),
+            };
             let _ = tx.send(result);
             SignalToUI::set_ui_signal();
         });

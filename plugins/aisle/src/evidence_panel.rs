@@ -636,7 +636,12 @@ impl Panel {
         frame::set_button_enabled(cx, &self.root.widget(cx, ids!(ev_view_curve)), true);
         self.root.widget(cx, ids!(ev_view_both)).set_visible(cx, !room_movie);
         self.root.widget(cx, ids!(ev_view_curve)).set_visible(cx, !room_movie);
-        let video_status = if room_movie {
+        let video_status = if has_video && w.evidence["engine"].as_str().is_some_and(|s| s.starts_with("Nexus3D")) && w.evidence["kinematics"].is_string() {
+            let frames = self.run_video_frames.len();
+            if lang == dorobot_studio_core::i18n::Language::Chinese {
+                format!("Nexus3D · 整机与夹爪近景 · {frames} 帧 · {video_fps} fps")
+            } else { format!("Nexus3D · overview and gripper · {frames} frames · {video_fps} fps") }
+        } else if room_movie {
             let frames = self.run_video_frames.len();
             if lang == dorobot_studio_core::i18n::Language::Chinese {
                 format!("整机全程回放 · 抓取时同步腕部视角 · {frames} 帧 · {video_fps} fps")

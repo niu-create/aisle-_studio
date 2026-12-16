@@ -70,6 +70,26 @@ impl Panel {
         self.qualification.message.clear();
         std::thread::spawn(move || {
             let result = (|| {
+                if std::env::var("DOROBOT_USE_PYTHON_WORKER").as_deref() != Ok("1")
+                    && matches!(op, "list" | "inspect" | "approve" | "reject" | "handoff")
+                {
+                    use dorobot_studio_core::api::qualification::{review, Request};
+                    let (data, frame) = review(Request {
+                        op,
+                        state: &state,
+                        robot: robot.name(),
+                        id: id.as_deref(),
+                        expected: &expected,
+                        case: case_index,
+                        exposure: exposure_index,
+                        retry: retry.as_ref(),
+                        controller: controller.as_deref(),
+                        reviewer: &name,
+                        rationale: &reason,
+                    })
+                    .map_err(|e| e.to_string())?;
+                    return Ok(QualificationReply { data, frame });
+                }
                 let mut cmd = dorobot_studio_core::api::aisle::python_command(&root)
                     .map_err(|e| e.to_string())?;
                 if op == "inspect" {
