@@ -2407,12 +2407,27 @@ impl Workbench {
         }
     }
     pub fn can_generate_skill(&self) -> bool {
+        // A current run can always be exported as a read-only simulation reference.
+        // The historical data picker has its own, narrower compatibility rules.
         self.selected.is_some() && self.evidence["task_success"] == true
-            && self.evidence["task_mode"] != "cylinder_into_box"
-            && matches!(self.evidence["kind"].as_str(), Some(
-                "nano-right-fixed-transfer" | "nano-left-scene-transfer" |
-                "nano-right-scene-transfer" | "nano-room-mobile-pick" | "nano-room-stationary-pick"
-            ))
+    }
+
+    pub fn can_choose_skill_data(&self) -> bool {
+        if !self.can_generate_skill() {
+            return false;
+        }
+        match self.evidence["task_mode"].as_str() {
+            Some("dual_transfer") => false,
+            Some("pair_transfer" | "stack_transfer") => {
+                self.evidence["placement"] != "two_fixed_floor_targets"
+                    && self.selected.as_ref().is_some_and(|p| p.join("pair-reference-runs.json").is_file())
+            }
+            _ => self.evidence["frame"] == "base_link" && match self.evidence["kind"].as_str() {
+                Some("nano-right-fixed-transfer" | "nano-left-scene-transfer" | "nano-right-scene-transfer") => true,
+                Some("nano-room-mobile-pick" | "nano-room-stationary-pick") => self.evidence["task_mode"] == "lift_hold",
+                _ => false,
+            }
+        }
     }
 
     pub fn generating_skill(&self) -> bool {
@@ -2422,7 +2437,10 @@ impl Workbench {
     fn generate_skill(&mut self, choose: bool) -> io::Result<()> {
         if self.busy() { return Err(io::Error::other("Another job is running")); }
         if !self.can_generate_skill() {
-            return Err(io::Error::other("Select a successful Nano grasp trial"));
+            return Err(io::Error::other("Select a successful simulation trial"));
+        }
+        if choose && !self.can_choose_skill_data() {
+            return Err(io::Error::other("Only the current run can be exported for this task"));
         }
         self.skill_package = None;
         let trial = self.selected.as_ref().unwrap();
@@ -2457,7 +2475,7 @@ impl Workbench {
         self.job = Some(Job {
             runner: JobRunner::Subprocess(child), dir, op: "skill", last: Instant::now(),
         });
-        self.status = "Generating Nano Skill…".into();
+        self.status = "Generating Skill…".into();
         Ok(())
     }
 
@@ -3883,6 +3901,29 @@ fn evaluate_native_cohort(archive: &Path, baseline: Option<&Path>, out_dir: &Pat
         serde_json::to_string_pretty(&doc).map_err(io::Error::other)?,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn skill_export_depends_on_selected_success_not_task_type_or_video() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = Workbench::with_root(tmp.path().to_owned());
+    w.evidence = serde_json::json!({"task_success":true});
+    assert!(!w.can_generate_skill());
+    w.selected = Some(tmp.path().to_owned());
+    for mode in ["cylinder_into_box", "pair_transfer", "joint-inspection", "new-task"] {
+        w.evidence = serde_json::json!({"task_success":true, "task_mode":mode, "video_frames":0});
+        assert!(w.can_generate_skill());
+        assert!(!w.can_choose_skill_data());
+    }
+    w.evidence = serde_json::json!({"task_success":true, "kind":"nano-room-mobile-pick",
+        "frame":"base_link", "task_mode":"lift_hold"});
+    assert!(w.can_choose_skill_data());
+    for status in [serde_json::json!(false), serde_json::json!(null), serde_json::json!("true")] {
+        w.evidence["task_success"] = status;
+        assert!(!w.can_generate_skill());
+        assert!(!w.can_choose_skill_data());
+    }
 }
 
 #[cfg(all(test, unix))]

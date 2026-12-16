@@ -1,4 +1,4 @@
-"""Turn verified Nano trials into a portable, read-only Octos reference skill."""
+"""Export Studio runs as portable, read-only Octos reference skills."""
 import argparse
 import hashlib
 from itertools import groupby
@@ -318,6 +318,22 @@ def make_library(spec, records, title=None):
     return library
 
 
+def write_entry(folder, name, description, tool, module):
+    runtime = folder / "runtime"
+    runtime.mkdir()
+    (runtime/"skill.py").write_bytes(Path(__file__).with_name(module).read_bytes())
+    if os.name == "nt":
+        launcher = folder / "main.cmd"
+        launcher.write_bytes(b'@echo off\r\npython -I "%~dp0runtime\\skill.py" --octos\r\n')
+    else:
+        launcher = folder / "main"
+        launcher.write_text('#!/bin/sh\nexec python3 -I "$(dirname "$0")/runtime/skill.py" --octos\n')
+        launcher.chmod(0o755)
+    write(folder/"manifest.json", dict(name=name, version="1.0.0", description=description,
+          sha256=hashlib.sha256(launcher.read_bytes()).hexdigest(),
+          timeout_secs=30, requires_network=False, tools=[tool]))
+
+
 def package(folder, library):
     folder.mkdir()
     example = library["example"]
@@ -338,19 +354,7 @@ def package(folder, library):
         description = library["title"] + " · " + description
     if "selection" in library:
         write(folder/"selection.json", library["selection"])
-    runtime = folder / "runtime"
-    runtime.mkdir()
-    (runtime/"skill.py").write_bytes(Path(__file__).with_name("grasp_reference.py").read_bytes())
-    if os.name == "nt":
-        launcher = folder / "main.cmd"
-        launcher.write_bytes(b'@echo off\r\npython -I "%~dp0runtime\\skill.py" --octos\r\n')
-    else:
-        launcher = folder / "main"
-        launcher.write_text('#!/bin/sh\nexec python3 -I "$(dirname "$0")/runtime/skill.py" --octos\n')
-        launcher.chmod(0o755)
-    write(folder/"manifest.json", dict(name=library["id"], version="1.0.0", description=description,
-          sha256=hashlib.sha256(launcher.read_bytes()).hexdigest(),
-          timeout_secs=30, requires_network=False, tools=[tool]))
+    write_entry(folder, library["id"], description, tool, "grasp_reference.py")
     write(folder/"references.json", library)
     write(folder/"example-request.json", example)
     response = lookup(example, library)
@@ -410,12 +414,17 @@ def export_selection(out, title, mode, rows, rejected, group, selected, success_
 
 
 def archive_library(library, out, skipped):
-    out.mkdir(parents=True, exist_ok=True)
     name = library["id"]
+    archive = archive_skill(out, name, library.get("title", name), lambda folder: package(folder, library))
+    return dict(archive=archive, count=len(library["references"]), skipped=len(skipped), invalid=skipped)
+
+
+def archive_skill(out, name, title, build):
+    out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as temp:
         folder = Path(temp)/name
-        package(folder, library)
-        archive = Path(temp)/(library.get("title", name)+".zip")
+        build(folder)
+        archive = Path(temp)/(title+".zip")
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
             for file in sorted(folder.rglob("*")):
                 if file.is_file():
@@ -424,8 +433,45 @@ def archive_library(library, out, skipped):
             require(bundle.testzip() is None, "ZIP verification failed")
         require(not (out/archive.name).exists(), "Archive already exists")
         archive.replace(out/archive.name)
-    return dict(archive=str((out/archive.name).resolve()), count=len(library["references"]),
-                skipped=len(skipped), invalid=skipped)
+    return str((out/archive.name).resolve())
+
+
+def export_current(trial, out):
+    """A single run can supply a reference even without a matching task template."""
+    result = read(trial / "result.json")
+    require(result.get("task_success") is True, "Select a successful simulation trial")
+    mode = result.get("task_mode")
+    kind = result.get("kind")
+    # Custom runs can reuse a task_mode while having different goals, stages or
+    # measurements. Never claim the fixed template validated those runs. A
+    # read-only record preserves their actual data without replaying that template.
+    paired = mode in ("dual_transfer", "stack_transfer", "pair_transfer")
+    fixed_grasp = kind in TRANSFER or (kind in ROOM and mode == "lift_hold")
+    if paired and result.get("placement") != "two_fixed_floor_targets":
+        from export_pair import extract, archive_pair
+        try:
+            first, signature = extract(trial)
+        except (KeyError, IndexError, TypeError, ValueError, FileNotFoundError) as exc:
+            print("No matching pair template:", repr(exc))
+        else:
+            return archive_pair(trial.resolve(), out, first, signature, include_refs=False)
+    elif fixed_grasp and result.get("frame") == "base_link" and result.get("robot") == "Nano":
+        try:
+            library, skipped = collect(trial, False)
+        except ValueError as exc:
+            print("No matching grasp template:", repr(exc))
+        else:
+            return archive_library(library, out, skipped)
+
+    from export_run_reference import build_reference, package_reference
+    ref, samples = build_reference(trial, result)
+    name = ref["id"]
+
+    def build(folder):
+        package_reference(folder, ref, samples, write_entry)
+
+    archive = archive_skill(out, name, name, build)
+    return dict(archive=archive, count=1, skipped=0, sample_count=len(samples), simulation_only=True)
 
 
 if __name__ == "__main__":
@@ -441,9 +487,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     args.job.mkdir(parents=True, exist_ok=True)
     try:
-        if read(args.trial/"result.json").get("task_mode") in ("pair_transfer", "stack_transfer", "dual_transfer"):
+        if not args.dialog and not args.batch:
+            receipt = export_current(args.trial, args.out)
+        elif read(args.trial/"result.json").get("task_mode") in ("pair_transfer", "stack_transfer", "dual_transfer"):
             from export_pair import export_pair
-            receipt = export_pair(args.trial, args.out, include_refs=not args.current)
+            receipt = export_pair(args.trial, args.out, include_refs=True)
         elif args.dialog:
             from skill_dialog import choose_skill
             receipt = choose_skill(args.trial, args.out, args.zh)

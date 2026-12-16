@@ -128,8 +128,8 @@ impl Panel {
             let mode = w.evidence["task_mode"].as_str();
             let pair = matches!(mode, Some("pair_transfer" | "stack_transfer"));
             let choose = self.root.button(cx, ids!(choose_skill_data));
-            self.root.widget(cx, ids!(choose_skill_data)).set_visible(cx, !dual && (!pair || w.selected.as_ref()
-                .is_some_and(|p| p.join("pair-reference-runs.json").is_file())));
+            let can_choose = w.can_choose_skill_data();
+            self.root.widget(cx, ids!(choose_skill_data)).set_visible(cx, can_choose);
             choose.set_enabled(cx, !w.busy());
             choose.set_text(cx, match (zh, pair) {
                 (true, true) => "生成同批 Skill",
@@ -151,9 +151,12 @@ impl Panel {
             } else if mode == Some("stack_transfer") {
                 if zh { "本次叠放 · 白块上台，黑块叠在白块上 · 不含视频".into() }
                 else { "This run · stack black on white on the platform · no video".into() }
-            } else if mode == Some("pair_transfer") {
+            } else if mode == Some("pair_transfer") && w.evidence["placement"] != "two_fixed_floor_targets" {
                 if zh { "本次搬运 · 白块和黑块并排放置 · 不含视频".into() }
                 else { "This run · place white and black side by side · no video".into() }
+            } else if !can_choose {
+                if zh { "使用本次成功记录生成仿真参考 Skill，包含任务结果和已有轨迹，无需视频。".into() }
+                else { "Export this run’s result and available trajectory as a simulation reference. No video required.".into() }
             } else if zh {
                 "直接生成当前记录，或选择历史记录和导入数据集".into()
             } else {
