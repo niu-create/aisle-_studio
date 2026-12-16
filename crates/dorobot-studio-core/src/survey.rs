@@ -58,7 +58,7 @@ impl Survey {
                 || !matches!(
                     entry.file_name().to_str(),
                     Some("photo.json" | "original.jpg" | "original.png" | "thumbnail.png"
-                        | "preview.png" | "room.json")
+                        | "preview.png" | "room.json" | "mapping-notes.json")
                 )
             {
                 bail!("Unexpected file in the photo directory");
@@ -164,7 +164,15 @@ impl Survey {
     }
 
     pub fn room(&self, photo: &Photo) -> Result<String> {
-        let path = self.photos().join(&photo.id).join("room.json");
+        self.photo_text(photo, "room.json")
+    }
+
+    pub fn mapping_notes(&self, photo: &Photo) -> Result<String> {
+        self.photo_text(photo, "mapping-notes.json")
+    }
+
+    fn photo_text(&self, photo: &Photo, key: &str) -> Result<String> {
+        let path = self.photos().join(&photo.id).join(key);
         match fs::read(path) {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
@@ -177,11 +185,25 @@ impl Survey {
         if room.chars().any(char::is_control) {
             bail!("Use a single-line room name");
         }
+        self.save_photo_text(photo, "room.json", room)
+    }
+
+    pub fn save_mapping_notes(&self, photo: &Photo, notes: &str) -> Result<()> {
+        if notes.contains('\0') || notes.chars().count() > 1000 {
+            bail!("建图要求请控制在 1000 个字符内。");
+        }
+        if self.mapping_notes(photo)? == notes {
+            return Ok(());
+        }
+        self.save_photo_text(photo, "mapping-notes.json", notes)
+    }
+
+    fn save_photo_text(&self, photo: &Photo, key: &str, value: &str) -> Result<()> {
         let folder = self.photos().join(&photo.id);
         let mut tmp = tempfile::NamedTempFile::new_in(&folder)?;
-        tmp.write_all(&serde_json::to_vec(room)?)?;
+        tmp.write_all(&serde_json::to_vec(value)?)?;
         tmp.as_file().sync_all()?;
-        tmp.persist(folder.join("room.json"))?;
+        tmp.persist(folder.join(key))?;
         Ok(())
     }
 

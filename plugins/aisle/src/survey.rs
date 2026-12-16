@@ -30,7 +30,7 @@ script_mod! {
         View{width: Fill height: Fit flow: Right spacing: 10 align: Align{y:0.5}
             pick := mod.widgets.ux.PrimaryButton{text:"Import photos"}
             previous_photo := mod.widgets.ux.ToolButton{text:"Previous"}
-            build_photo_scene := Tool{text:"Build scene from this photo"}
+            build_photo_scene := Tool{text:"Manual modeling…"}
             edit_assets := Tool{text:"Edit assets"}
             next_photo := mod.widgets.ux.ToolButton{text:"Next"}
             file_label := Label{width:Fill text:"Drop room or object photos here"}
@@ -107,9 +107,12 @@ script_mod! {
                 asset_feedback := Caption{}
             }
         }
-        Line{
-            import_result := Label{width:Fill max_lines:5 text:"JPEG and PNG · Drop files in the photo area"}
-            ai_photo_scene := mod.widgets.ux.PrimaryButton{visible:false text:"Build with AI"}
+        import_result := Label{width:Fill max_lines:3 text:"JPEG and PNG · Drop files in the photo area"}
+        photo_map_status := Label{visible:false width:Fill max_lines:3}
+        photo_map_options := Line{visible:false
+            Label{text:"Mapping notes (optional)"}
+            photo_map_notes := Field{empty_text:"Room dimensions, doorway or objects to omit"}
+            ai_photo_scene := mod.widgets.ux.PrimaryButton{visible:false text:"Build and save with AI"}
         }
     }
 }
@@ -142,7 +145,11 @@ pub struct SurveyPane {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ModelSelectedPhoto(pub PathBuf, pub bool);
+pub(crate) struct ModelSelectedPhoto {
+    pub path: PathBuf,
+    pub ai_scene_name: Option<String>,
+    pub notes: String,
+}
 
 enum Import {
     Finished(Vec<Photo>, Vec<String>),
@@ -234,6 +241,7 @@ impl SurveyPane {
         self.view.button(cx, ids!(delete_photo)).set_enabled(cx, has_photo);
         self.view.button(cx, ids!(build_photo_scene)).set_enabled(cx, has_photo);
         self.view.widget(cx, ids!(ai_photo_scene)).set_visible(cx, has_photo);
+        self.view.widget(cx, ids!(photo_map_options)).set_visible(cx, has_photo);
         let showing_geom = self.view.widget(cx, ids!(geometry_panel)).visible();
         self.view
             .widget(cx, ids!(empty_photos))
@@ -258,6 +266,8 @@ impl SurveyPane {
                 .as_ref()
                 .is_some_and(|(id, _)| id == &p.id)
             {
+                let notes = project().mapping_notes(p).unwrap_or_default();
+                self.view.text_input(cx, ids!(photo_map_notes)).set_text(cx, &notes);
                 match project().room(p) {
                     Ok(room) => self
                         .view
@@ -404,7 +414,28 @@ impl Widget for SurveyPane {
         let use_ai = self.view.button(cx, ids!(ai_photo_scene)).clicked(&actions);
         if use_ai || self.view.button(cx, ids!(build_photo_scene)).clicked(&actions) {
             if let Some(photo) = self.photos.get(self.index) {
-                cx.action(ModelSelectedPhoto(project().original_path(photo), use_ai));
+                let ai_scene_name = use_ai.then(|| {
+                    let room = self.view.text_input(cx, ids!(room_name)).text();
+                    let title = if room.trim().is_empty() {
+                        std::path::Path::new(&photo.filename)
+                            .file_stem().and_then(|s| s.to_str()).unwrap_or("Photo").trim()
+                    } else {
+                        room.trim()
+                    };
+                    title.chars().take(64).collect::<String>()
+                });
+                let notes = self.view.text_input(cx, ids!(photo_map_notes)).text();
+                if use_ai {
+                    if let Err(error) = project().save_mapping_notes(photo, notes.trim()) {
+                        self.view.label(cx, ids!(import_result)).set_text(cx, &error.to_string());
+                        return;
+                    }
+                }
+                cx.action(ModelSelectedPhoto {
+                    path: project().original_path(photo),
+                    ai_scene_name,
+                    notes: notes.trim().to_owned(),
+                });
             }
         }
         self.handle_editor(cx, event, &actions);

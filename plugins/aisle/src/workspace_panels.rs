@@ -410,6 +410,15 @@ impl Panel {
         _transfer: bool,
         _mobile: bool,
     ) {
+        // The editor is hidden while the photograph is being processed. Collect
+        // the result here, including when the user returns from another page.
+        if let Some((message, opened)) = self.root.scene_editor_pane(cx, ids!(composer)).finish_photo_map(cx) {
+            self.photo_map_status(cx, &message, false);
+            if opened && self.survey_open {
+                self.composer_open = true;
+                self.survey_open = false;
+            }
+        }
         if self.root.scene_editor_pane(cx, ids!(composer)).take_open_request() {
             self.composer_open = true;
             self.survey_open = false;

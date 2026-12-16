@@ -548,7 +548,7 @@ def octos_controller(prompt, schema, directory, output):
     return actual, usage
 
 
-def request_controller(provider, prompt, schema, output, *, camera_input=None, survey_input=None, reasoning_effort=None, skill_model=None):
+def request_controller(provider, prompt, schema, output, *, camera_input=None, survey_input=None, reasoning_effort=None, skill_model=None, photo_map=False):
     output = output.resolve()
     save(output / "schema.json", schema)
     request = {"provider": provider, "instruction": prompt, "output_schema": schema}
@@ -587,11 +587,11 @@ def request_controller(provider, prompt, schema, output, *, camera_input=None, s
                     "read-only",
                     *(["--ignore-user-config", "--disable", "shell_tool", "--disable", "apps",
                        "--disable", "plugins",
-                       # Use Codex's authenticated HTTPS transport for local Skill chat.
+                       # Use Codex's authenticated HTTPS transport for Skill chat and photo mapping.
                        # The default websocket retries timed out before falling back on this host.
                        "-c", 'model_provider="studio_chat"',
                        "-c", 'model_providers.studio_chat={name="OpenAI",wire_api="responses",requires_openai_auth=true,supports_websockets=false}']
-                      if skill_model is not None else []),
+                      if skill_model is not None or photo_map else []),
                     *(["--model", skill_model] if skill_model else []),
                     *(["--model", os.environ["AISLE_SURVEY_CODEX_MODEL"]]
                       if survey_input and os.environ.get("AISLE_SURVEY_CODEX_MODEL") else []),

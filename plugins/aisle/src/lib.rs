@@ -953,6 +953,12 @@ const DIALOG_TASK_OPEN: LiveId = live_id!(aisle_task_ctrl_open);
 const DIALOG_TASK_SAVE_AS: LiveId = live_id!(aisle_task_ctrl_save_as);
 
 impl Panel {
+    fn photo_map_status(&self, cx: &mut Cx, message: &str, pending: bool) {
+        self.label(cx, ids!(project_survey.photo_map_status), message);
+        self.root.widget(cx, ids!(project_survey.photo_map_status)).set_visible(cx, true);
+        self.root.button(cx, ids!(project_survey.ai_photo_scene)).set_enabled(cx, !pending);
+        self.root.redraw(cx);
+    }
     fn label(&self, cx: &mut Cx, id: &[LiveId], s: &str) {
         self.root.label(cx, id).set_text(cx, s);
     }
@@ -1548,9 +1554,17 @@ impl PluginPanel for Panel {
         }
         if self.page == "aisle_scene" {
             if let Some(photo) = actions.iter().find_map(|a| a.downcast_ref::<survey::ModelSelectedPhoto>()) {
-                self.survey_open = false;
-                self.composer_open = true;
-                self.root.scene_editor_pane(cx, ids!(composer)).model_photo(cx, &photo.0, photo.1);
+                let editor = self.root.scene_editor_pane(cx, ids!(composer));
+                if let Some(name) = &photo.ai_scene_name {
+                    match editor.map_photo(cx, &photo.path, name, &photo.notes) {
+                        Ok(()) => self.photo_map_status(cx, &format!("正在根据照片创建「{name}」… 完成后自动保存并打开，无需再次点击。"), true),
+                        Err(e) => self.photo_map_status(cx, &e, false),
+                    }
+                } else {
+                    self.survey_open = false;
+                    self.composer_open = true;
+                    editor.model_photo(cx, &photo.path);
+                }
                 return true;
             }
             if self.root.button(cx, ids!(composer_mode)).clicked(actions) {

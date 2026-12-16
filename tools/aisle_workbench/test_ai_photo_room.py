@@ -21,6 +21,14 @@ def obj(kind, x, y, size, yaw=0, support=-1):
 
 
 class RoomPhotoTests(unittest.TestCase):
+    def test_entrance_in_photo_keeps_its_left_opening_and_no_second_door(self):
+        photo = room([wall("near", 0, 1)], openings=[dict(side="near", span=[2/3, 1])])
+        items = entries([], ORIGIN, photo)["items"]
+        front, = [item for item in items if item["kind"] == "wall"]
+        self.assertAlmostEqual(front["values"][1], 2000)
+        self.assertAlmostEqual(front["values"][4], -500)
+        self.assertFalse(any(i["kind"] == "inferred_door" for i in items))
+
     def test_corner_preserves_observed_door_and_completes_other_sides(self):
         walls = [wall("far", 0, 1), wall("right", 0, .3), wall("right", .55, 1)]
         items = entries([], ORIGIN, room(walls, openings=[dict(side="right",span=[.3,.55])]))["items"]
