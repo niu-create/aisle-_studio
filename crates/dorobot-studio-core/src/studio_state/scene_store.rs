@@ -67,6 +67,25 @@ pub struct SceneUiExport {
     pub state_rev: u64,
 }
 
+/// What the Scene page has open and selected, in a few values. Unlike [`SceneUiExport`] it
+/// copies neither the scene nor its assets, so it can be read on every frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SelectionBrief {
+    pub scene_name: String,
+    pub object_count: usize,
+    pub selected: Option<SelectedObject>,
+}
+
+/// The selected object as the operator sees it in the properties panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SelectedObject {
+    pub name: String,
+    pub position_m: [f64; 3],
+    pub yaw_deg: f64,
+    /// `None` when the asset the object uses is not loaded.
+    pub asset_name: Option<String>,
+}
+
 /// UI-decoupled lifted store for the `Scene` stage (ADR 0003 D4.1).
 pub struct SceneStore {
     aisle_root: PathBuf,
@@ -165,6 +184,21 @@ impl SceneStore {
     }
 
     /// Export current canonical scene state for the Makepad `SceneEditorPane` to display.
+    pub fn selection_brief(&self) -> SelectionBrief {
+        let scene = &self.editor.scene;
+        let selected = self
+            .selected_id
+            .as_ref()
+            .and_then(|id| scene.instances.iter().find(|i| &i.id == id))
+            .map(|inst| SelectedObject {
+                name: inst.name.clone(),
+                position_m: inst.position_m,
+                yaw_deg: inst.yaw_deg,
+                asset_name: self.pinned.get(&inst.asset).map(|a| a.name.clone()),
+            });
+        SelectionBrief { scene_name: scene.name.clone(), object_count: scene.instances.len(), selected }
+    }
+
     pub fn export_for_ui(&self) -> SceneUiExport {
         let candidate = self
             .staged

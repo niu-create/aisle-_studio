@@ -10,6 +10,9 @@ use makepad_widgets::*;
 pub enum AgentFeedItem {
     User {
         text: String,
+        /// Where it was sent from, in English source text: "Scene · Red cube". Empty in
+        /// conversations saved before messages carried it.
+        context: String,
     },
     Tool {
         name: String,
@@ -236,6 +239,17 @@ script_mod! {
             UserMsg := View{
                 width: Fill height: Fit flow: Down
                 padding: Inset{left: 28 right: 12 top: 4 bottom: 4}
+                spacing: 2
+                sent_from := Label{
+                    width: Fill
+                    max_lines: 1 text_overflow: Ellipsis text: ""
+                    align: Align{x: 1.0}
+                    draw_text +: {
+                        light: instance(0.0)
+                        text_style: mod.widgets.ux.FONT_REGULAR{font_size: 10.0}
+                        get_color: fn() { return mix(#x8E95A3, #x6B7280, self.light) }
+                    }
+                }
                 bubble := View{
                     width: Fill
                     height: Fit
@@ -553,10 +567,16 @@ impl Widget for AgentPane {
                         continue;
                     }
                     match &self.items[k] {
-                        AgentFeedItem::User { text } => {
+                        AgentFeedItem::User { text, context } => {
                             let row = list.item(cx, k, id!(UserMsg));
                             let mut bubble = row.widget(cx, ids!(bubble));
                             script_apply_eval!(cx, bubble, {draw_bg +: {light: #(light)}});
+                            // The page name is translated; what was selected stays as written.
+                            let (page, rest) = crate::agent_context::split_caption(context);
+                            let mut from = row.widget(cx, ids!(sent_from));
+                            script_apply_eval!(cx, from, {draw_text +: {light: #(light)}});
+                            from.set_visible(cx, !context.is_empty());
+                            row.label(cx, ids!(sent_from)).set_text(cx, &format!("{}{rest}", i18n::tr(page)));
                             row.label(cx, ids!(body)).set_text(cx, text);
                             row.draw_all(cx, &mut Scope::empty());
                         }
@@ -671,10 +691,13 @@ impl AgentPaneRef {
         // Hide the profile pill in the narrow side-dock header so [⚙] [Dock] [✕] never clip
         // in EN or zh-CN; surface the active agent profile cleanly in the context strip instead.
         inner.view.widget(cx, ids!(profile_pill)).set_visible(cx, dock_bottom);
+        // Page and selection first, the agent after them: when the narrow dock has to cut the
+        // line, what the next message is about stays readable. Offline goes first instead, so
+        // the cut never hides why a message would get no answer.
         let side_ctx = if connected {
-            format!("● {profile_badge} · {context_text}")
+            format!("{context_text} · ● {profile_badge}")
         } else {
-            context_text.to_owned()
+            format!("○ {profile_badge} · {context_text}")
         };
         inner.view.label(cx, ids!(ctx_label)).set_text(cx, &side_ctx);
         inner.view.label(cx, ids!(policy_label)).set_text(cx, policy_text);

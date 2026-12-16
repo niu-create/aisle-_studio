@@ -233,6 +233,7 @@ pub fn propose(sheet: &Value, provider: &str, studio_root: &Path) -> Result<Prop
     if profile.policy.unrestricted_runtime() {
         profile.policy = dorobot_agent_bridge::AgentPolicy::default();
     }
+    profile.yolo_runtimes.clear();
     profile.runtime = match provider {
         "octos-deepseek" => dorobot_agent_bridge::RuntimeKind::Octos,
         "codex" => dorobot_agent_bridge::RuntimeKind::Codex,

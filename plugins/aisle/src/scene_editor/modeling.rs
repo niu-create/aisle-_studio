@@ -373,7 +373,9 @@ pub(super) fn collider_mesh(asset: &Asset) -> Mesh {
         "oak" => [0.38, 0.23, 0.12],
         _ => [0.48, 0.50, 0.52],
     };
-    let color = asset.photo_srgb().unwrap_or_else(|| linear.map(|v| (v.powf(1. / 2.2) * 255.).round() as u8));
+    let color = asset
+        .photo_srgb()
+        .unwrap_or_else(|| linear.map(|v| (v.powf(1. / 2.2) * 255.).round() as u8));
     let mut mesh = Mesh::from_boxes(&asset.geometry.colliders);
     for face in &mut mesh.faces {
         face.color = color;
@@ -470,6 +472,7 @@ impl SceneEditorPane {
             .text_input(cx, ids!(mesh_value))
             .set_text(cx, &d.amounts[d.operation]);
         let instance = d.instance.clone();
+        let unplaced = instance.is_none() && !d.library_edit;
         if self.model.is_none() {
             self.workspace.object_tool = Some(self.workspace.tool);
         }
@@ -483,7 +486,12 @@ impl SceneEditorPane {
         self.drag = None;
         self.model_sync(cx);
         if let Some(id) = instance { self.reveal_edited_geometry(cx, id); }
-        self.show_shortcuts(cx);
+        // A new mesh is not in the scene yet, and nothing in the outliner says so.
+        if unplaced {
+            self.note(cx, "New mesh · Apply mesh places it in the scene, Discard drops it");
+        } else {
+            self.show_shortcuts(cx);
+        }
     }
     fn mesh_shelf_tools() -> [(&'static [LiveId], usize); 4] {
         [

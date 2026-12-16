@@ -1,3 +1,4 @@
+mod agent_context;
 mod agent_onboarding;
 mod agent_panel;
 mod approval_modal;
@@ -5,19 +6,17 @@ mod approval_modal;
 use agent_onboarding::{AgentOnboardingPaneWidgetRefExt, OnboardingAction};
 use agent_panel::{AgentFeedItem, AgentPaneAction, AgentPaneWidgetRefExt};
 use approval_modal::{ApprovalModalAction, ApprovalModalWidgetRefExt, PendingApprovalView};
-use dorobot_agent_bridge::{
-    probe_all_runtimes, serve_env_mcp_stdio, write_owner_only_file, AgentControllable, AgentError,
-    AgentOrigin, AgentPolicy, ApprovalState, BridgeCredentials, BridgeEvent, ChatItem, ChatModel,
-    HostSecurityDispatcher, PreviewStatus, SafetyTier, ToolRunStatus,
-    LocalAgentProfile, ProviderProbe, RuntimeKind,
-};
 #[cfg(unix)]
 use dorobot_agent_bridge::ControlSocketServer;
+use dorobot_agent_bridge::{
+    probe_all_runtimes, serve_env_mcp_stdio, types::AccountPreference, write_owner_only_file,
+    AgentControllable, AgentError, AgentOrigin, AgentPolicy, ApprovalState, BridgeCredentials,
+    BridgeEvent, ChatItem, ChatModel, HostSecurityDispatcher, LocalAgentProfile, PreviewStatus,
+    ProviderProbe, RuntimeKind, SafetyTier, ToolRunStatus,
+};
 use dorobot_plugin_aisle::{
-    scene_editor::SceneEditorPaneWidgetRefExt,
-    task_binding::TaskBindingWidgetRefExt,
-    trial_evidence::TrialEvidenceWidgetRefExt,
-    AislePlugin,
+    scene_editor::SceneEditorPaneWidgetRefExt, task_binding::TaskBindingWidgetRefExt,
+    trial_evidence::TrialEvidenceWidgetRefExt, AislePlugin,
 };
 use dorobot_studio_core::{
     api::{
@@ -86,9 +85,10 @@ fn chat_from_feed(feed: &[AgentFeedItem]) -> Vec<ChatItem> {
     feed[start..]
         .iter()
         .map(|item| match item {
-            AgentFeedItem::User { text } => ChatItem::Message {
+            // A user row has no speaker of its own: the slot keeps where it was sent from.
+            AgentFeedItem::User { text, context } => ChatItem::Message {
                 role: "user".into(),
-                speaker: None,
+                speaker: (!context.is_empty()).then(|| context.clone()),
                 text: text.clone(),
                 turn_id: String::new(),
             },
@@ -134,8 +134,8 @@ fn feed_from_chat(items: &[ChatItem]) -> Vec<AgentFeedItem> {
     items
         .iter()
         .filter_map(|item| match item {
-            ChatItem::Message { role, text, .. } if role == "user" => {
-                Some(AgentFeedItem::User { text: text.clone() })
+            ChatItem::Message { role, speaker, text, .. } if role == "user" => {
+                Some(AgentFeedItem::User { text: text.clone(), context: speaker.clone().unwrap_or_default() })
             }
             ChatItem::Message { speaker, text, .. } => Some(AgentFeedItem::Assistant {
                 speaker: speaker.clone().unwrap_or_else(|| "Studio Agent".into()),
@@ -199,15 +199,21 @@ fn agent_profile_path() -> std::path::PathBuf {
     dorobot_studio_core::runtime::user_data().join("agent_profile.json")
 }
 
-fn load_agent_profile(probes: &[ProviderProbe]) -> LocalAgentProfile {
+fn load_agent_profile(probes: &[ProviderProbe]) -> (LocalAgentProfile, AccountPreference) {
     if let Ok(bytes) = std::fs::read(agent_profile_path()) {
-        if let Ok(profile) = serde_json::from_slice::<LocalAgentProfile>(&bytes) {
-            return profile;
+        if let Ok(mut profile) = serde_json::from_slice::<LocalAgentProfile>(&bytes) {
+            let preference = if profile.connected {
+                AccountPreference::Selected
+            } else {
+                AccountPreference::Disconnected
+            };
+            profile.connected = false;
+            return (profile, preference);
         }
     }
     // Auto-select the first locally installed CLI runtime (Codex -> Claude -> Octos)
     // matching Hagency Desktop's local-first onboarding model.
-    let first_installed = [RuntimeKind::Codex, RuntimeKind::ClaudeCode, RuntimeKind::Octos]
+    let first_installed = RuntimeKind::ALL
         .into_iter()
         .find(|rt| probes.iter().any(|p| p.runtime == *rt && p.installed));
     let runtime = first_installed.unwrap_or(RuntimeKind::Codex);
@@ -216,14 +222,15 @@ fn load_agent_profile(probes: &[ProviderProbe]) -> LocalAgentProfile {
         .first()
         .map(|(id, _)| id.clone())
         .unwrap_or_else(|| "gpt-5.4".into());
-    LocalAgentProfile {
-        runtime,
-        model_or_profile: default_model,
-        reasoning_effort: "medium".into(),
-        policy: AgentPolicy::PreviewFirst,
-        custom_workspace: None,
-        connected: first_installed.is_some(),
-    }
+    (
+        LocalAgentProfile {
+            runtime,
+            model_or_profile: default_model,
+            connected: false,
+            ..LocalAgentProfile::default()
+        },
+        AccountPreference::FirstVerified,
+    )
 }
 
 fn save_agent_profile(profile: &LocalAgentProfile) -> std::io::Result<()> {
@@ -236,10 +243,11 @@ fn save_agent_profile(profile: &LocalAgentProfile) -> std::io::Result<()> {
 }
 
 /// How the runtime of a turn is confined, as it is written to the audit log.
-fn turn_sandbox_label(runtime: RuntimeKind, policy: AgentPolicy) -> &'static str {
+fn turn_sandbox_label(runtime: RuntimeKind, policy: AgentPolicy, yolo: bool) -> &'static str {
     match runtime {
-        RuntimeKind::Codex if policy.unrestricted_runtime() => "no sandbox",
+        RuntimeKind::Codex if policy.unrestricted_runtime() || yolo => "no sandbox",
         RuntimeKind::Codex => "read-only sandbox",
+        _ if yolo => "YOLO (bypass permissions)",
         _ => "runtime's own sandbox",
     }
 }
@@ -476,6 +484,8 @@ struct App {
     #[rust]
     agent_profile: LocalAgentProfile,
     #[rust]
+    account_preference: AccountPreference,
+    #[rust]
     provider_probes: Vec<ProviderProbe>,
     #[rust]
     agent_feed: Vec<AgentFeedItem>,
@@ -488,12 +498,12 @@ struct App {
     /// The agent turn in flight: the switch that ends it, and whether its thread has finished.
     #[rust]
     turn_live: Option<(dorobot_agent_bridge::TurnStop, Arc<std::sync::atomic::AtomicBool>)>,
-    /// The policy and runtime the last turn was started under: they decided its sandbox, and
-    /// they are what its audit entries state, whatever is saved in Agent setup meanwhile.
+    /// The policy, runtime, and YOLO mode the last turn was started under: they decided its
+    /// sandbox, and they are what its audit entries state, whatever is saved in Agent setup meanwhile.
     #[rust]
-    turn_started_under: Option<(AgentPolicy, RuntimeKind)>,
+    turn_started_under: Option<(AgentPolicy, RuntimeKind, bool)>,
     #[rust]
-    qual_rx: Option<mpsc::Receiver<ProviderProbe>>,
+    account_checks: Vec<(RuntimeKind, mpsc::Receiver<ProviderProbe>)>,
     #[rust]
     agent_streaming_active: bool,
     #[rust]
@@ -652,7 +662,8 @@ impl App {
             "aisle_task.project_task.result",
             "aisle_task.project_task.task_name",
             "aisle_task.project_task.bound_instruction",
-            "aisle_task.project_task.drop_offset", "aisle_task.project_task.point_info",
+            "aisle_task.project_task.drop_offset",
+            "aisle_task.project_task.point_info",
             "aisle_task.project_task.bound_criteria",
             "aisle_task.project_task.task_record_video",
             "aisle_task.project_task.task_video_fps",
@@ -698,12 +709,8 @@ impl App {
             .apply(cx, &self.ui, self.language, &protected);
         let static_dropdowns: &[(&[LiveId], &[&str])] = &[
             (
-                ids!(agent_onboarding.ob_runtime),
-                &[
-                    "Codex (OpenAI Codex CLI)",
-                    "Claude Code (Anthropic CLI)",
-                    "Octos (Local Octos Profiles)",
-                ],
+                ids!(agent_onboarding.ob_permissions),
+                &["Standard", "YOLO · Bypass permissions"],
             ),
             (
                 ids!(agent_onboarding.ob_policy),
@@ -1008,6 +1015,7 @@ impl App {
         draft.connected
             || draft.policy != self.agent_profile.policy
             || draft.custom_workspace != self.agent_profile.custom_workspace
+            || draft.yolo_runtimes != self.agent_profile.yolo_runtimes
     }
 
     fn policy_label(&self, policy: AgentPolicy) -> String {
@@ -1531,9 +1539,13 @@ impl App {
     /// Writes what the runtime of the current turn did to the audit log, under the policy the
     /// turn was started with.
     fn audit_turn_event(&self, name: &str, outcome: &str) -> bool {
-        let (policy, runtime) = self
-            .turn_started_under
-            .unwrap_or((self.agent_profile.policy, self.agent_profile.runtime));
+        let (policy, runtime, _) = self.turn_started_under.unwrap_or((
+            self.agent_profile.policy,
+            self.agent_profile.runtime,
+            self.agent_profile
+                .yolo_runtimes
+                .contains(&self.agent_profile.runtime),
+        ));
         self.security_dispatcher.as_ref().is_some_and(|disp| {
             disp.audit_runtime_event(&format!("{}.{name}", runtime.default_binary()), outcome, policy)
         })
@@ -1872,8 +1884,8 @@ impl App {
             .as_array()
             .map(|a| {
                 [
-                    a.first().and_then(serde_json::Value::as_f64).unwrap_or(0.22).clamp(0.02, 4.0),
-                    a.get(1).and_then(serde_json::Value::as_f64).unwrap_or(0.22).clamp(0.02, 4.0),
+                    a.first().and_then(serde_json::Value::as_f64).unwrap_or(0.22).clamp(0.02, 12.0),
+                    a.get(1).and_then(serde_json::Value::as_f64).unwrap_or(0.22).clamp(0.02, 12.0),
                     a.get(2).and_then(serde_json::Value::as_f64).unwrap_or(0.65).clamp(0.02, 3.0),
                 ]
             })
@@ -2092,6 +2104,31 @@ impl App {
             warn: false,
         });
         Ok("Cleared Nexus 3D scene.".into())
+    }
+
+    fn agent_resize_room(&mut self, cx: &mut Cx, act: &serde_json::Value) -> Result<String, String> {
+        let disp = self
+            .security_dispatcher
+            .clone()
+            .ok_or_else(|| "Control bus not initialized".to_string())?;
+        let (_, rev) = disp
+            .dispatch_tool("scene.get_state", &serde_json::json!({}), None, None)
+            .map_err(|e| e.to_string())?;
+        let (room, _) = disp
+            .dispatch_tool(
+                "scene.resize_room",
+                &serde_json::json!({
+                    "width_m": act["width_m"],
+                    "depth_m": act["depth_m"],
+                    "expected_state_rev": rev,
+                }),
+                Some(rev),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let _ = self.sync_scene_export_to_ui(cx);
+        let [w, d] = [&room["room_m"][0], &room["room_m"][1]].map(|v| v.as_f64().unwrap_or_default());
+        Ok(format!("Resized the room to {w:.2} × {d:.2} m."))
     }
 
     fn agent_set_environment(&mut self, act: &serde_json::Value) -> String {
@@ -2609,17 +2646,103 @@ impl App {
         }));
     }
 
-    fn submit_agent_prompt(&mut self, _cx: &mut Cx, prompt: String) {
+    /// The page the operator is on and what is selected there. A request carries it to the agent
+    /// and the panel shows it, so both read "this" the same way.
+    fn agent_focus(&self, cx: &mut Cx) -> agent_context::Focus {
+        let page = self.pages.selected().unwrap_or("aisle_robot").to_owned();
+        let mut focus = agent_context::Focus::new(&page);
+        match page.as_str() {
+            "aisle_robot" => {
+                // The joint labels keep their last text after the Joints view is left.
+                if self.ui.widget(cx, ids!(aisle_robot.joint_card)).visible() {
+                    let joint = self.ui.label(cx, ids!(aisle_robot.joint_name)).text();
+                    let limits = self.ui.label(cx, ids!(aisle_robot.joint_detail)).text();
+                    focus = focus.subject("joint", &joint);
+                    if focus.subject.is_some() {
+                        focus = focus.fact("joint_limits", &limits);
+                    }
+                }
+            }
+            "aisle_scene" => {
+                if let Some(bus) = &self.control_bus {
+                    // Read on every frame for the context line: no copy of the scene or its assets.
+                    let brief = bus.scene.lock().unwrap_or_else(|e| e.into_inner()).selection_brief();
+                    focus = focus
+                        .fact("scene", &brief.scene_name)
+                        .fact("object_count", &brief.object_count.to_string());
+                    if let Some(object) = brief.selected {
+                        let [x, y, z] = object.position_m;
+                        focus = focus
+                            .subject("object", &object.name)
+                            .fact("position_m", &format!("[{x:.3}, {y:.3}, {z:.3}]"))
+                            .fact("yaw_deg", &format!("{:.1}", object.yaw_deg))
+                            .fact("asset", object.asset_name.as_deref().unwrap_or_default());
+                    }
+                }
+            }
+            "aisle_task" => {
+                focus = focus.fact(
+                    "view",
+                    match self.task_view {
+                        TaskView::Scene => "scene binding",
+                        TaskView::Controller => "controller",
+                        TaskView::Skills => "skills",
+                    },
+                );
+                // A failed lookup leaves its message where the scene name goes, and no instruction.
+                if let Some((scene, instruction)) = self.bound_status.as_ref().filter(|(_, task)| !task.trim().is_empty()) {
+                    focus = focus.subject("task", instruction).fact("bound_to_scene", scene);
+                }
+                if let Some(w) = self.backend.aisle() {
+                    focus = focus.fact("controller_ready", if w.prepared.is_some() { "yes" } else { "no" });
+                }
+            }
+            "aisle_run" => {
+                if let Some(w) = self.backend.aisle() {
+                    focus = focus
+                        .fact("controller_ready", if w.prepared.is_some() { "yes" } else { "no" })
+                        .fact("simulation_running", if w.running_local_trial() { "yes" } else { "no" });
+                }
+            }
+            "aisle_octos" => {
+                focus = focus.fact("view", "Octos skills");
+            }
+            _ => {
+                // Evidence shows either the trial catalog or the last run.
+                let catalog = self.ui.widget(cx, ids!(aisle_evidence.ev_catalog)).visible();
+                let trial = catalog
+                    .then(|| self.ui.trial_evidence(cx, ids!(aisle_evidence.ev_catalog)).selected_trial_brief())
+                    .flatten();
+                if let Some((label, facts)) = trial {
+                    focus = focus.subject("trial", &label);
+                    for (key, value) in facts {
+                        focus = focus.fact(key, &value);
+                    }
+                } else if catalog {
+                    focus = focus.fact("view", "experiment trials");
+                } else if self.backend.aisle().is_some_and(|w| w.evidence.as_object().is_some_and(|o| !o.is_empty())) {
+                    // Nothing to select here: the page shows the last run, which the request's
+                    // `last_run` state describes.
+                    focus = focus.fact("showing", "the last run");
+                }
+            }
+        }
+        focus
+    }
+
+    fn submit_agent_prompt(&mut self, cx: &mut Cx, prompt: String) {
         self.agent_open_override = Some(true);
         self.sync_bus_profile();
         let turn_id = format!("turn-{}", self.agent_feed.len() + 1);
         self.chat_model.push_user(&turn_id, &prompt);
-        self.agent_feed.push(AgentFeedItem::User { text: prompt.clone() });
+        // Taken before anything below navigates: the page the operator asked from.
+        let focus = self.agent_focus(cx);
+        self.agent_feed.push(AgentFeedItem::User { text: prompt.clone(), context: focus.caption() });
         let lower = prompt.to_lowercase();
 
         if matches!(lower.trim(), "运行双臂搬运" | "运行双臂仿真" | "运行双臂搬运仿真" | "run dual-arm simulation") {
             self.pending_native_actions.push(serde_json::json!({"op":"run_dual_transfer"}));
-            self.execute_native_agent_actions(_cx);
+            self.execute_native_agent_actions(cx);
             self.persist_agent_session();
             return;
         }
@@ -2700,15 +2823,17 @@ impl App {
         self.stop_agent_turn("a new request was sent");
         let mut profile = self.agent_profile.clone();
         let runtime = profile.runtime;
-        self.turn_started_under = Some((profile.policy, runtime));
+        let yolo = profile.yolo_runtimes.contains(&runtime);
+        self.turn_started_under = Some((profile.policy, runtime, yolo));
         let logged = self.audit_turn_event(
             "turn",
-            &format!("started ({})", turn_sandbox_label(runtime, profile.policy)),
+            &format!("started ({})", turn_sandbox_label(runtime, profile.policy, yolo)),
         );
-        if !logged && profile.policy.unrestricted_runtime() {
+        if !logged && (profile.policy.unrestricted_runtime() || yolo) {
             // No record, no unsandboxed runtime: this turn is confined like the default policy.
             profile.policy = AgentPolicy::default();
-            self.turn_started_under = Some((profile.policy, runtime));
+            profile.yolo_runtimes.remove(&runtime);
+            self.turn_started_under = Some((profile.policy, runtime, false));
             self.agent_feed.push(AgentFeedItem::Tool {
                 name: "Safety policy".into(),
                 detail: "The audit log could not be written, so this turn runs in the read-only sandbox.".into(),
@@ -2716,7 +2841,8 @@ impl App {
             });
         }
         let model = profile.model_or_profile.clone();
-        let page = self.pages.selected().unwrap_or("aisle_robot").to_owned();
+        let page = focus.page.clone();
+        let focus_block = focus.prompt_block();
         let (robot, urdf_rel) = self.backend.aisle().map_or(
             ("Adora Nano", "data/adora_nano/adora_nano.urdf"),
             |w| match w.robot {
@@ -2776,11 +2902,19 @@ impl App {
             .as_ref()
             .map(|(lbl, instr)| format!("bound_task={{scene:{lbl:?}, instruction:{instr:?}}}"))
             .unwrap_or_else(|| "bound_task=none".into());
-        let (graspable_summary, surface_summary) = if let Some(bus) = &self.control_bus {
+        let (graspable_summary, surface_summary, room_summary) = if let Some(bus) = &self.control_bus {
             let store = bus.scene.lock().unwrap_or_else(|e| e.into_inner());
             let exp = store.export_for_ui();
             let mut g_names = Vec::new();
             let mut s_names = Vec::new();
+            let [w, d] = exp.scene.room_m;
+            let objects: Vec<String> = exp
+                .scene
+                .instances
+                .iter()
+                .map(|i| format!("{} @ ({:.2}, {:.2}, {:.2})", i.name, i.position_m[0], i.position_m[1], i.position_m[2]))
+                .collect();
+            let room = format!("room_m=[{w:.2}, {d:.2}] (floor centred on the origin), scene_objects={objects:?}");
             for inst in &exp.scene.instances {
                 if let Some(a) = exp.pinned.get(&inst.asset) {
                     if a.physics.graspable.value && a.physics.movable.value {
@@ -2793,9 +2927,9 @@ impl App {
                     }
                 }
             }
-            (format!("{g_names:?}"), format!("{s_names:?}"))
+            (format!("{g_names:?}"), format!("{s_names:?}"), room)
         } else {
-            ("[]".to_owned(), "[]".to_owned())
+            ("[]".to_owned(), "[]".to_owned(), "room_m=unknown".to_owned())
         };
 
         let cwd = profile
@@ -2827,7 +2961,7 @@ impl App {
              (AI-driven Simulation & Learning Environment — a local Rust robotics workbench with local Nexus 3D multibody physics for URDF robots). \
              Current studio state: page={page}, task_view={task_view_name}, robot={robot}, urdf={urdf_rel}, {bound_summary}, \
              saved_scenes={saved_scene_names:?}, saved_tasks={saved_task_names:?}, \
-             graspable_objects={graspable_summary}, placement_surfaces={surface_summary}, {scene_summary}, {sim_summary}. \
+             graspable_objects={graspable_summary}, placement_surfaces={surface_summary}, {room_summary}, {scene_summary}, {sim_summary}. \
              Do NOT ask unnecessary clarifying questions; respond in concise plain prose (no Markdown tables, no **asterisks**, no code fences).{access_note}\n\
              CRITICAL DISTINCTION — ROBOT TASK DEFINITION vs SCENE LAYOUT EDITING:\n\
              - When the user describes a ROBOT BEHAVIOR / GOAL (especially on page=aisle_task), \
@@ -2839,6 +2973,10 @@ impl App {
              - For requests to simulate dual-arm transfer, explain that this requires a dedicated Dora scenario and must not be substituted with single-arm pickup. No hardware. For definition only, bind_task with 双臂搬运 in the instruction without running.\n\
              - Use move_object ONLY when the user explicitly asks to edit/reposition props or obstacles in the scene layout.\n\
              - Tasks and Scenes both support full CRUD (create, edit/save revision, select, delete) with unique names.\n\
+             BUILDING A ROOM: positions are metres from the room centre, +Z up; the floor spans ±width/2 in X and ±depth/2 in Y.\n\
+             - First size the room with resize_room to fit its purpose at real scale (for example a bedroom about 4 x 3.5 m, a meeting room about 6 x 4 m). If the request does not say what the room is for, choose a common purpose that fits and say which.\n\
+             - Enclose it with walls: add_object boxes about 0.1 m thick and 2.5 m high along the room edges, just inside the floor, with movable and graspable false.\n\
+             - Furnish it with real-world sizes, leaving the robot room to move.\n\
              Action directives (emit on their own lines using exact JSON syntax):\n\
              AISLE_ACTION: {{\"op\":\"select_robot\",\"robot\":\"Nano\"}}\n\
              AISLE_ACTION: {{\"op\":\"bind_task\",\"name\":\"Task title\",\"instruction\":\"Describe the robot goal\",\"target_objects\":[\"Object A\"],\"target_surfaces\":[\"Surface B\"],\"criteria\":[\"Success check\"]}}\n\
@@ -2852,6 +2990,7 @@ impl App {
              AISLE_ACTION: {{\"op\":\"move_object\",\"target\":\"Object name\",\"position_m\":[1.2,0.0,0.0],\"yaw_deg\":0}}\n\
              AISLE_ACTION: {{\"op\":\"remove_object\",\"target\":\"Object name\"}}\n\
              AISLE_ACTION: {{\"op\":\"clear_scene\"}}\n\
+             AISLE_ACTION: {{\"op\":\"resize_room\",\"width_m\":6.0,\"depth_m\":4.0}}\n\
              AISLE_ACTION: {{\"op\":\"set_environment\",\"gravity_z\":-9.81,\"friction\":0.75,\"fixture\":\"standard\"}}\n\
              AISLE_ACTION: {{\"op\":\"run_dual_transfer\"}}\n\
              AISLE_ACTION: {{\"op\":\"start_simulation\"}}\n\
@@ -2859,16 +2998,24 @@ impl App {
              AISLE_ACTION: {{\"op\":\"highlight_joint\",\"joint\":\"left_j2_pitch\"}}\n\
              AISLE_ACTION: {{\"op\":\"diagnose_evidence\"}}\n\
              AISLE_ACTION: {{\"op\":\"hardware_preflight\",\"endpoint\":\"en0@0\"}}\n\n\
+             {focus_block}\n\n\
              User request: {prompt}"
         );
 
         let previous = self.chat_model.codex_thread.take();
         let mut resume = None;
         if runtime == RuntimeKind::Codex {
-            resume = previous.filter(|t| t.policy == profile.policy && t.cwd == cwd && t.model == model)
+            // Use the effective permissions after any audit-related fallback.
+            let yolo = profile.yolo_runtimes.contains(&runtime);
+            resume = previous
+                .filter(|t| t.policy == profile.policy && t.yolo == yolo && t.cwd == cwd && t.model == model)
                 .map(|t| t.id).filter(|id| !id.is_empty());
             self.chat_model.codex_thread = Some(dorobot_agent_bridge::types::CodexThread {
-                id: resume.clone().unwrap_or_default(), cwd: cwd.clone(), policy: profile.policy, model: model.clone(),
+                id: resume.clone().unwrap_or_default(),
+                cwd: cwd.clone(),
+                policy: profile.policy,
+                yolo,
+                model: model.clone(),
             });
         }
         if resume.is_none() {
@@ -2884,7 +3031,7 @@ impl App {
         self.turn_dispatched_actions.clear();
         self.agent_feed.push(AgentFeedItem::Tool {
             name: format!("{} (native bridge)", runtime.display_name()),
-            detail: format!("{model} · {page} · no MCP"),
+            detail: format!("{model} · {} · no MCP", focus.caption()),
             warn: false,
         });
         std::thread::Builder::new()
@@ -2931,21 +3078,74 @@ impl App {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .map(std::path::PathBuf::from)
+            .filter(|p| p.is_dir())
             .unwrap_or_else(dorobot_studio_core::runtime::root);
-        let (tx, rx) = mpsc::channel::<ProviderProbe>();
-        self.qual_rx = Some(rx);
-        std::thread::Builder::new()
-            .name("aisle-native-qualify".into())
-            .spawn(move || {
-                for rt in runtimes {
-                    let probe = dorobot_agent_bridge::qualify_runtime(rt, &cwd);
-                    if tx.send(probe).is_err() {
-                        break;
-                    }
+        for rt in runtimes {
+            if self
+                .account_checks
+                .iter()
+                .any(|(pending, _)| *pending == rt)
+            {
+                continue;
+            }
+            let (tx, rx) = mpsc::channel();
+            let cwd = cwd.clone();
+            if std::thread::Builder::new()
+                .name(format!("aisle-check-{}", rt.default_binary()))
+                .spawn(move || {
+                    let _ = tx.send(dorobot_agent_bridge::qualify_runtime(rt, &cwd));
                     SignalToUI::set_ui_signal();
+                })
+                .is_ok()
+            {
+                self.account_checks.push((rt, rx));
+            } else if let Some(p) = self.provider_probes.iter_mut().find(|p| p.runtime == rt) {
+                p.auth_detail = Some("Local account check could not start.".into());
+            }
+        }
+    }
+
+    fn reuse_verified_account(&mut self) {
+        let was_first = self.account_preference == AccountPreference::FirstVerified;
+        let target = self
+            .account_preference
+            .verified_runtime(self.agent_profile.runtime, &self.provider_probes);
+        self.agent_profile.connected = target.is_some();
+        if let Some(rt) = target {
+            let models = agent_onboarding::runtime_models(rt, &self.provider_probes);
+            let live_catalog = self
+                .provider_probes
+                .iter()
+                .any(|p| p.runtime == rt && !p.live_models.is_empty());
+            if rt != self.agent_profile.runtime
+                || (live_catalog
+                    && !models
+                        .iter()
+                        .any(|(id, _)| id == &self.agent_profile.model_or_profile))
+            {
+                if let Some((id, _)) = models.first() {
+                    self.agent_profile.model_or_profile = id.clone();
                 }
-            })
-            .ok();
+            }
+            self.agent_profile.runtime = rt;
+            self.account_preference = AccountPreference::Selected;
+            if let Some(draft) = self.onboarding_draft.as_mut() {
+                if was_first || draft.runtime == rt {
+                    draft.runtime = rt;
+                    draft.connected = true;
+                    if live_catalog
+                        && !models
+                            .iter()
+                            .any(|(id, _)| id == &draft.model_or_profile)
+                    {
+                        if let Some((id, _)) = models.first() {
+                            draft.model_or_profile = id.clone();
+                        }
+                    }
+                }
+            }
+        }
+        self.sync_bus_profile();
     }
 
     fn execute_native_agent_actions(&mut self, cx: &mut Cx) {
@@ -3233,6 +3433,24 @@ impl App {
                         }
                     }
                 }
+                "resize_room" => {
+                    self.navigate("aisle_scene");
+                    match self.agent_resize_room(cx, &act) {
+                        Ok(summary) => {
+                            self.agent_feed.push(AgentFeedItem::Preview {
+                                summary,
+                                applied: true,
+                            });
+                        }
+                        Err(err) => {
+                            self.agent_feed.push(AgentFeedItem::Tool {
+                                name: "nexus.resize_room()".into(),
+                                detail: err,
+                                warn: true,
+                            });
+                        }
+                    }
+                }
                 "clear_scene" => {
                     self.navigate("aisle_scene");
                     match self.agent_clear_scene(cx) {
@@ -3443,31 +3661,35 @@ impl App {
 
     fn poll_agent_bridge(&mut self) -> bool {
         let mut changed = false;
-        if let Some(rx) = &self.qual_rx {
-            while let Ok(probe) = rx.try_recv() {
-                changed = true;
-                if let Some(slot) = self
-                    .provider_probes
-                    .iter_mut()
-                    .find(|p| p.runtime == probe.runtime)
-                {
-                    *slot = probe.clone();
-                } else {
-                    self.provider_probes.push(probe.clone());
-                }
-                if probe.runtime == self.agent_profile.runtime {
-                    if !probe.live_models.is_empty()
-                        && !probe
-                            .live_models
-                            .iter()
-                            .any(|(id, _)| id == &self.agent_profile.model_or_profile)
-                    {
-                        self.agent_profile.model_or_profile = probe.live_models[0].0.clone();
+        let mut completed_probes = Vec::new();
+        self.account_checks.retain(|(rt, rx)| {
+            let result = rx.try_recv();
+            if matches!(result, Err(mpsc::TryRecvError::Empty)) {
+                return true;
+            }
+            match result {
+                Ok(probe) => {
+                    if let Some(slot) = self.provider_probes.iter_mut().find(|p| p.runtime == *rt) {
+                        *slot = probe.clone();
+                    } else {
+                        self.provider_probes.push(probe.clone());
                     }
-                    // A verified account is ready to connect. Connecting it stays the
-                    // operator's click: saving a policy or re-checking never does it.
+                    completed_probes.push(probe);
                 }
-                let saved = (self.agent_profile.runtime, self.agent_profile.connected);
+                Err(_) => {
+                    if let Some(slot) = self.provider_probes.iter_mut().find(|p| p.runtime == *rt) {
+                        slot.auth_verified = false;
+                        slot.auth_detail = Some("Local account check did not finish.".into());
+                    }
+                }
+            }
+            changed = true;
+            false
+        });
+        if changed {
+            self.reuse_verified_account();
+            let saved = (self.agent_profile.runtime, self.agent_profile.connected);
+            for probe in &completed_probes {
                 if let Some(draft) = self.onboarding_draft.as_mut() {
                     if probe.runtime == draft.runtime {
                         if !probe.live_models.is_empty()
@@ -3603,12 +3825,16 @@ impl App {
                         // What the runtime set out to do on this computer, outside the Studio
                         // tools: a command, a file change, a tool of its own. Whether it went
                         // through is in the entries that follow (a host decision, the end).
-                        let (policy, runtime) = self
-                            .turn_started_under
-                            .unwrap_or((self.agent_profile.policy, self.agent_profile.runtime));
+                        let (policy, runtime, yolo) = self.turn_started_under.unwrap_or((
+                            self.agent_profile.policy,
+                            self.agent_profile.runtime,
+                            self.agent_profile
+                                .yolo_runtimes
+                                .contains(&self.agent_profile.runtime),
+                        ));
                         self.audit_turn_event(
                             &name,
-                            &format!("requested ({}): {detail}", turn_sandbox_label(runtime, policy)),
+                            &format!("requested ({}): {detail}", turn_sandbox_label(runtime, policy, yolo)),
                         );
                         self.agent_feed.push(AgentFeedItem::Tool {
                             name,
@@ -3810,13 +4036,7 @@ impl App {
             .set_visible(cx, open);
         if open {
             let page_id = self.pages.selected().unwrap_or("aisle_robot");
-            let stage_name = match page_id {
-                "aisle_robot" => i18n::text(self.language, "Robot"),
-                "aisle_scene" => i18n::text(self.language, "Scene"),
-                "aisle_task" => i18n::text(self.language, "Task"),
-                "aisle_run" => i18n::text(self.language, "Run"),
-                _ => i18n::text(self.language, "Evidence"),
-            };
+            let stage_name = i18n::text(self.language, agent_context::page_label(page_id));
             let robot_name = self.backend.aisle().map_or("Adora Nano", |w| match w.robot {
                 Robot::Nano => "Adora Nano",
                 Robot::G1 => "Unitree G1",
@@ -3830,10 +4050,14 @@ impl App {
             } else {
                 i18n::text(self.language, "Offline · Setup")
             };
+            // The same selection a message sent now would carry to the agent. It comes right after
+            // the page: the side dock cuts this line off after some thirty characters.
+            let subject = self.agent_focus(cx).subject.map(|s| format!(" · {s}")).unwrap_or_default();
             let context_text = format!(
-                "{}: {} · {}",
+                "{}: {}{} · {}",
                 i18n::text(self.language, "Context"),
                 stage_name,
+                subject,
                 robot_name
             );
             let policy_text = self.policy_label(self.agent_profile.policy);
@@ -4259,7 +4483,8 @@ impl App {
                         "aisle_task.project_task.scene_label",
                         "aisle_task.project_task.task_name",
                         "aisle_task.project_task.bound_instruction",
-            "aisle_task.project_task.drop_offset", "aisle_task.project_task.point_info",
+                        "aisle_task.project_task.drop_offset",
+                        "aisle_task.project_task.point_info",
                         "aisle_task.project_task.bound_criteria",
                         "aisle_task.project_task.binding_inspector",
                         "aisle_task.project_task.pickup",
@@ -4900,10 +5125,11 @@ impl MatchEvent for App {
             .expect("Mount navigation");
         self.apply_tab_symbols(cx);
         self.provider_probes = probe_all_runtimes();
-        let has_saved_profile = agent_profile_path().is_file();
-        self.agent_profile = load_agent_profile(&self.provider_probes);
+        (self.agent_profile, self.account_preference) = load_agent_profile(&self.provider_probes);
         // Hagency-style first-run onboarding on interactive desktop launches when no saved profile exists.
-        if !has_saved_profile && std::env::var_os("DOROBOT_UX_REPORT").is_none() {
+        if self.account_preference == AccountPreference::FirstVerified
+            && std::env::var_os("DOROBOT_UX_REPORT").is_none()
+        {
             self.agent_profile.connected = false;
             self.set_onboarding_open(true);
         }
@@ -4961,6 +5187,16 @@ impl MatchEvent for App {
     }
 
     fn handle_actions(&mut self, cx: &mut Cx, actions: &Actions) {
+        // Typing a message, each IME composition step included, changes nothing else on
+        // screen until it is sent. A full sync per keystroke made Chinese input lag.
+        let chat_input = self.ui.text_input(cx, ids!(agent_pane.chat_input)).widget_uid();
+        if !actions.is_empty()
+            && actions
+                .iter()
+                .all(|a| a.as_widget_action().is_some_and(|a| a.widget_uid == chat_input))
+        {
+            return;
+        }
         if self.ui.button(cx, ids!(shell_stop_all)).clicked(actions) {
             self.stop_agent_work();
             if let Some(bus) = &self.control_bus {
@@ -5048,8 +5284,23 @@ impl MatchEvent for App {
                 self.sync(cx);
                 return;
             }
+            OnboardingAction::SelectYolo(enabled) => {
+                let draft = self.setup_profile_mut();
+                let rt = draft.runtime;
+                if enabled {
+                    draft.yolo_runtimes.insert(rt);
+                } else {
+                    draft.yolo_runtimes.remove(&rt);
+                }
+                self.sync(cx);
+                return;
+            }
             OnboardingAction::ConnectLocal => {
                 let rt = self.setup_profile().runtime;
+                self.account_preference = AccountPreference::Selected;
+                if self.account_checks.iter().any(|(pending, _)| *pending == rt) {
+                    return;
+                }
                 let verified = self
                     .provider_probes
                     .iter()
@@ -5122,6 +5373,7 @@ impl MatchEvent for App {
                 return;
             }
             OnboardingAction::DisconnectLocal => {
+                self.account_preference = AccountPreference::Disconnected;
                 self.setup_profile_mut().connected = false;
                 self.agent_profile.connected = false;
                 self.stop_agent_turn("the agent was disconnected");
@@ -5143,13 +5395,18 @@ impl MatchEvent for App {
                 }
                 let before = self.agent_profile.policy;
                 let runtime_before = self.agent_profile.runtime;
+                let yolo_before = self.agent_profile.yolo_runtimes.clone();
                 if let Some(draft) = self.onboarding_draft.take() {
                     self.agent_profile = draft;
                 }
+                if self.agent_profile.connected {
+                    self.account_preference = AccountPreference::Selected;
+                }
                 let after = self.agent_profile.policy;
-                if after != before || self.agent_profile.runtime != runtime_before {
+                let yolo_changed = self.agent_profile.yolo_runtimes != yolo_before;
+                if after != before || self.agent_profile.runtime != runtime_before || yolo_changed {
                     // A turn keeps the sandbox it was started with, so it does not outlive the
-                    // policy (or the agent) it was started under.
+                    // policy, permissions, or agent it was started under.
                     self.stop_agent_turn("the safety policy or the agent changed");
                     self.agent_conversation = Default::default();
                     self.chat_model.codex_thread = None;
@@ -5158,6 +5415,20 @@ impl MatchEvent for App {
                 self.store_agent_profile();
                 // In force at once, for the in-app agent and for tool clients alike.
                 self.sync_bus_profile();
+                if yolo_changed {
+                    let rt = self.agent_profile.runtime;
+                    let enabled = self.agent_profile.yolo_runtimes.contains(&rt);
+                    if let Some(disp) = &self.security_dispatcher {
+                        disp.audit_operator_event(
+                            "operator.set_runtime_permissions",
+                            &format!(
+                                "{}:{}",
+                                rt.default_binary(),
+                                if enabled { "yolo" } else { "standard" }
+                            ),
+                        );
+                    }
+                }
                 if after != before {
                     if let Some(disp) = &self.security_dispatcher {
                         disp.audit_operator_event(

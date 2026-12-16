@@ -116,6 +116,8 @@ pub fn apply_sanitized_env(cmd: &mut Command, creds: Option<&BridgeCredentials>)
     for (k, v) in sanitized_env(creds) {
         cmd.env(k, v);
     }
+    // CLI shims using /usr/bin/env must also be able to find their interpreter.
+    cmd.env("PATH", crate::runtime_path::agent_path());
 }
 
 /// Authoritative host-side registry mapping canonical tool names to their `SafetyTier`.

@@ -2,7 +2,7 @@
 use super::*;
 use dorobot_studio_core::survey::scene::agent_edit::{Kind, Proposal};
 use serde_json::json;
-use std::{io::Write, process::Stdio, sync::mpsc};
+use std::sync::mpsc;
 
 #[derive(Default)]
 pub(super) struct Review {
@@ -61,39 +61,19 @@ impl SceneEditorPane {
                 })
             })
             .collect();
-        let input = serde_json::to_vec(&json!({
+        let sheet = json!({
             "instruction": instruction, "room_m": scene.room_m,
             "instances": instances, "assets": assets,
-        }))
-        .map_err(|e| e.to_string())?;
+        });
         let root = runtime::root();
-        let mut cmd =
-            dorobot_studio_core::api::aisle::python_command(&root).map_err(|e| e.to_string())?;
-        cmd.arg(root.join("tools/aisle_workbench/scene_composition.py"))
-            .arg(provider)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let provider_owned = provider.to_owned();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let result = (|| {
-                let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-                let wrote = child
-                    .stdin
-                    .take()
-                    .ok_or("Missing scene input pipe")?
-                    .write_all(&input);
-                let out = child.wait_with_output().map_err(|e| e.to_string())?;
-                if !out.status.success() {
-                    return Err(String::from_utf8_lossy(&out.stderr)
-                        .lines()
-                        .last()
-                        .unwrap_or("Scene proposal failed")
-                        .to_owned());
-                }
-                wrote.map_err(|e| e.to_string())?;
-                serde_json::from_slice::<Proposal>(&out.stdout).map_err(|e| e.to_string())
-            })();
+            let result = dorobot_studio_core::api::scene_composition::propose(
+                &sheet,
+                &provider_owned,
+                &root,
+            );
             let _ = tx.send(result);
             SignalToUI::set_ui_signal();
         });

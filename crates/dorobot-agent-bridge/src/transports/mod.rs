@@ -4,8 +4,11 @@ pub mod claude;
 pub mod codex;
 pub mod octos;
 
+pub use crate::runtime_path::which_binary;
 use crate::security::apply_sanitized_env;
-use crate::types::{AgentError, BridgeEvent, LocalAgentProfile, ProviderProbe, RuntimeKind, TurnOutcome};
+use crate::types::{
+    AgentError, BridgeEvent, LocalAgentProfile, ProviderProbe, RuntimeKind, TurnOutcome,
+};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -96,7 +99,7 @@ pub fn qualify_runtime(kind: RuntimeKind, cwd: &Path) -> ProviderProbe {
     let mut probe = probe_runtime(kind);
     let Some(bin_str) = probe.binary_path.clone() else {
         probe.auth_detail = Some(format!(
-            "`{}` CLI not found on PATH. Install it locally, then click Check local account.",
+            "`{}` CLI not found locally. Install it, then click Check local account.",
             kind.default_binary()
         ));
         return probe;
@@ -117,7 +120,7 @@ pub fn qualify_runtime(kind: RuntimeKind, cwd: &Path) -> ProviderProbe {
         },
         RuntimeKind::ClaudeCode => {
             let mut cmd = Command::new(&bin);
-            cmd.args(["auth", "status"]);
+            cmd.args(["auth", "status"]).current_dir(cwd);
             apply_sanitized_env(&mut cmd, None);
             if let Ok(out) = cmd.output() {
                 let stdout = String::from_utf8_lossy(&out.stdout);
@@ -128,7 +131,7 @@ pub fn qualify_runtime(kind: RuntimeKind, cwd: &Path) -> ProviderProbe {
                         .or_else(|| val.get("logged_in"))
                         .and_then(serde_json::Value::as_bool)
                         .unwrap_or(false);
-                    if logged_in {
+                    if out.status.success() && logged_in {
                         probe.auth_verified = true;
                         let email = val.get("email").and_then(serde_json::Value::as_str);
                         let sub = val
@@ -154,8 +157,8 @@ pub fn qualify_runtime(kind: RuntimeKind, cwd: &Path) -> ProviderProbe {
                 } else {
                     let text = format!("{stdout}\n{stderr}");
                     let lower = text.to_lowercase();
-                    if out.status.success()
-                        && (lower.contains("logged in") || lower.contains("authenticated"))
+                    if out.status.success() && lower.lines().map(str::trim).any(|line|
+                        line == "logged in" || line.starts_with("logged in as ") || line == "authenticated")
                     {
                         probe.auth_verified = true;
                         probe.account_label = Some("Claude account".into());
@@ -173,25 +176,15 @@ pub fn qualify_runtime(kind: RuntimeKind, cwd: &Path) -> ProviderProbe {
             }
         }
         RuntimeKind::Octos => {
-            if !probe.discovered_profiles.is_empty() {
-                probe.auth_verified = true;
-                probe.account_label = Some(format!(
-                    "{} local profile(s)",
-                    probe.discovered_profiles.len()
-                ));
-                probe.auth_detail =
-                    Some("Verified local Octos profiles (~/.octos) for native OUP stdio.".into());
-                probe.live_models = probe
-                    .discovered_profiles
-                    .iter()
-                    .map(|p| (p.clone(), format!("{p} (local Octos profile)")))
-                    .collect();
-            } else {
-                probe.auth_verified = false;
-                probe.auth_detail = Some(
-                    "No local Octos profile found in ~/.octos — run `octos init` to configure a provider."
-                        .into(),
-                );
+            match octos::profiles_with_credentials(&bin, cwd, &probe.discovered_profiles) {
+                Ok(ready) if !ready.is_empty() => {
+                    probe.auth_verified = true;
+                    probe.account_label = Some(format!("{} configured Octos profile(s)", ready.len()));
+                    probe.auth_detail = Some("Using provider credentials from your local Octos profile.".into());
+                    probe.live_models = ready.into_iter().map(|id| (id.clone(), id)).collect();
+                }
+                Ok(_) => probe.auth_detail = Some("No enabled Octos profile with available provider credentials.".into()),
+                Err(_) => probe.auth_detail = Some("Could not check the local Octos provider credentials.".into()),
             }
         }
     }
@@ -201,7 +194,7 @@ pub fn qualify_runtime(kind: RuntimeKind, cwd: &Path) -> ProviderProbe {
 /// Launches the provider's native sign-in flow (browser OAuth) without storing credentials in Studio.
 pub fn start_provider_login(kind: RuntimeKind, cwd: &Path) -> Result<String, AgentError> {
     let bin = which_binary(kind.default_binary()).ok_or_else(|| {
-        AgentError::ProcessFailed(format!("`{}` not found on PATH", kind.default_binary()))
+        AgentError::ProcessFailed(format!("`{}` CLI not found locally", kind.default_binary()))
     })?;
     match kind {
         RuntimeKind::Codex => {
@@ -254,7 +247,7 @@ impl Conversation {
         resume: Option<&str>,
     ) -> Result<String, AgentError> {
         let bin = which_binary(profile.runtime.default_binary()).ok_or_else(|| {
-            AgentError::ProcessFailed(format!("{} CLI not found on PATH", profile.runtime.default_binary()))
+            AgentError::ProcessFailed(format!("{} CLI not found locally", profile.runtime.default_binary()))
         })?;
         run_turn_in_session(bin, profile, prompt, cwd, turn_id, tx, on_signal, stop, self, resume)
     }
@@ -276,7 +269,7 @@ where
 {
     let bin = which_binary(profile.runtime.default_binary()).ok_or_else(|| {
         AgentError::ProcessFailed(format!(
-            "`{}` CLI not found on PATH",
+            "`{}` CLI not found locally",
             profile.runtime.default_binary()
         ))
     })?;
@@ -326,12 +319,17 @@ fn run_turn_in_session(
 ) -> Result<String, AgentError> {
     let model = (!profile.model_or_profile.trim().is_empty())
         .then(|| profile.model_or_profile.clone());
+    let yolo = profile.yolo_runtimes.contains(&profile.runtime);
 
     match profile.runtime {
         RuntimeKind::Codex => {
             // Read-only sandbox with every Codex approval request declined, unless the operator
-            // saved the opt-in Full access policy: then Codex runs unsandboxed and is not asked.
-            let sandbox = codex::CodexSandbox::for_policy(profile.policy);
+            // saved the opt-in Full access policy or Codex YOLO runtime permissions.
+            let sandbox = if yolo {
+                codex::CodexSandbox::DangerFullAccess
+            } else {
+                codex::CodexSandbox::for_policy(profile.policy)
+            };
             let cfg = codex::CodexLaunchConfig::native(
                 bin,
                 cwd.to_path_buf(),
@@ -346,6 +344,7 @@ fn run_turn_in_session(
                 id: resume.unwrap_or_default().to_owned(),
                 cwd: cwd.to_path_buf(),
                 policy: profile.policy,
+                yolo,
                 model: profile.model_or_profile.clone(),
             };
             let mut session = match slot.take().filter(|live| live.thread == thread)
@@ -416,7 +415,8 @@ fn run_turn_in_session(
             Ok(final_msg.unwrap_or(reply))
         }
         RuntimeKind::ClaudeCode => {
-            let cfg = claude::ClaudeLaunchConfig::native(bin, cwd.to_path_buf(), model);
+            let mut cfg = claude::ClaudeLaunchConfig::native(bin, cwd.to_path_buf(), model);
+            cfg.bypass_permissions = yolo;
             let mut runner = claude::ClaudeTurnRunner::start(&cfg, prompt, None)?;
             let mut reply = String::new();
             let mut final_msg: Option<String> = None;
@@ -448,6 +448,7 @@ fn run_turn_in_session(
             let cfg = octos::OctosLaunchConfig {
                 binary: bin,
                 mode: octos::OctosMode::OupStdio,
+                solo_full_access: yolo,
                 cwd: cwd.to_path_buf(),
                 instance_data_dir: None,
                 provider: None,
@@ -495,56 +496,20 @@ fn run_turn_in_session(
     }
 }
 
-pub fn which_binary(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    which_binary_on_path(name, &path_var)
-}
-
-fn which_binary_on_path(name: &str, path_var: &std::ffi::OsStr) -> Option<PathBuf> {
-    for dir in std::env::split_paths(path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        #[cfg(windows)]
-        if !name.to_ascii_lowercase().ends_with(".exe") {
-            let candidate = dir.join(format!("{name}.exe"));
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-#[cfg(all(test, windows))]
-mod which_binary_tests {
-    use super::which_binary_on_path;
-
-    #[test]
-    fn finds_exe_when_runtime_name_has_no_extension() {
-        let dir = std::env::temp_dir().join(format!("aisle-runtime-probe-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let binary = dir.join("aisle-runtime-probe.exe");
-        std::fs::write(&binary, b"").unwrap();
-        let found = which_binary_on_path("aisle-runtime-probe", dir.as_os_str());
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(found, Some(binary));
-    }
-}
-
 fn read_binary_version(path: &std::path::Path) -> Option<String> {
     let mut cmd = Command::new(path);
     cmd.arg("--version");
     apply_sanitized_env(&mut cmd, None);
     let output = cmd.output().ok()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let first = stdout.lines().next()?.trim();
-    if first.is_empty() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let alt = stderr.lines().next()?.trim();
-        (!alt.is_empty()).then(|| alt.to_owned())
-    } else {
-        Some(first.to_owned())
+    if !output.status.success() {
+        return None;
     }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    stdout
+        .lines()
+        .chain(stderr.lines())
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
 }

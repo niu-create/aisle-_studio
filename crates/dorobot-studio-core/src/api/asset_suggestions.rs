@@ -1,7 +1,7 @@
 //! Pure-Rust survey photo region analysis, planar ruler projection, and asset property
 //! suggestion synthesizer — replacing `tools/aisle_workbench/asset_suggestions.py`.
 
-use crate::survey::suggestion::{Decision, Field, FlatReference, Suggestion};
+use crate::survey::suggestion::{Decision, Field, FlatReference, Part, Suggestion};
 use image::{ImageDecoder, ImageReader, RgbImage};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -479,6 +479,34 @@ fn codex_image_reply(
         .filter(|s| extract_json_object(s).is_ok())
 }
 
+/// Preserve the compound model editor when the native provider actually saw the photo.
+/// The normal suggestion review validates the part geometry before showing the draft.
+fn proposed_shape(choice: &Value, saw_photo: bool) -> Result<(Option<Field>, Vec<Part>), String> {
+    let shape = choice["shape"].as_str().unwrap_or("");
+    let parts = match shape {
+        "unknown" => return Ok((None, Vec::new())),
+        "box" | "four_leg_table" => Vec::new(),
+        "compound" if saw_photo => {
+            let items = choice["parts"]
+                .as_array()
+                .filter(|items| (1..=16).contains(&items.len()))
+                .ok_or("A compound photo model needs 1 to 16 parts")?;
+            items.iter()
+                .map(|item| serde_json::from_value::<Part>(item.clone()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| format!("Invalid photo model part: {e}"))?
+        }
+        _ => return Err("Unsupported proposed collision shape".into()),
+    };
+    let field = Field {
+        field: "shape".into(),
+        value: shape.to_owned(),
+        status: Decision::Pending,
+        applied: None,
+    };
+    Ok((Some(field), parts))
+}
+
 /// Evaluates one survey photo in pure Rust and invokes the native local coding-agent bridge
 /// (`Codex` / `Octos`) to return a validated [`Suggestion`].
 pub fn suggest(
@@ -552,12 +580,23 @@ pub fn suggest(
     let prompt = format!(
         "Review one physical asset for a robotics survey. Select the region best matching the operator description. \
         An operator-outline, when present, identifies the object. If the identity is ambiguous set supported=false. \
-        Propose a concise name and a collision shape (box, four_leg_table or unknown); explain the uncertainty. \
+        Propose a concise name and a collision shape. Explain the uncertainty. \
         Dimensions are computed separately from marked rulers. Photo measurements use oriented source pixels.\n\
         Respond with ONLY a single JSON object (no markdown fences) matching:\n\
         {{\"supported\":true,\"region\":\"<{ids}>\",\"name\":\"...\",\"shape\":\"box|four_leg_table|unknown\",\"reason\":\"...\"}}\n\
         {obs_json}",
         ids = region_ids.join("|")
+    );
+    let photo_prompt = format!(
+        "{prompt}\nWith the attached image you may also choose shape \"compound\" for objects that \
+        need more detail. Only in that case add an array \"parts\" of 1 to 16 objects like \
+        {{\"kind\":\"ring\",\"center_mm\":[0,0,4],\"size_mm\":[40,40,8],\"rotation_deg\":[0,0,0],\
+        \"srgb\":[150,20,170],\"hole_ratio\":0.6}}. Use box, cylinder or ring, with the cylinder \
+        or ring along local Z. Use full XYZ extents in mm (1..5000), then XYZ Euler rotations \
+        in degrees (-360..360), then the center offset in mm (-5000..5000, Z up, origin at bottom \
+        center). Set hole_ratio to the inner/outer diameter ratio (0.05..0.95) for rings and zero \
+        otherwise. Match visible colors and openings. Use explicit measurements where provided \
+        and explain which dimensions are estimates in the operator's language."
     );
 
     let profile_path = crate::runtime::user_data().join("agent_profile.json");
@@ -568,19 +607,12 @@ pub fn suggest(
     if profile.policy.unrestricted_runtime() {
         profile.policy = dorobot_agent_bridge::AgentPolicy::default();
     }
+    profile.yolo_runtimes.clear();
     profile.runtime = match provider {
         "octos-deepseek" => dorobot_agent_bridge::RuntimeKind::Octos,
         "codex" => dorobot_agent_bridge::RuntimeKind::Codex,
         _ => profile.runtime,
     };
-
-    let request_bytes = serde_json::to_vec(&json!({
-        "provider": provider,
-        "photo_sha256": photo_sha,
-        "prompt": &prompt,
-    }))
-    .map_err(|e| e.to_string())?;
-    let request_sha256 = sha256_bytes(&request_bytes);
 
     let (tx, _rx) = std::sync::mpsc::channel();
     let image_reply = (provider == "codex")
@@ -589,11 +621,19 @@ pub fn suggest(
                 std::path::Path::new("codex"),
                 &thumb,
                 &profile.model_or_profile,
-                &prompt,
+                &photo_prompt,
             )
         })
         .flatten();
-    let input_mode = if image_reply.is_some() {
+    let saw_photo = image_reply.is_some();
+    let request_bytes = serde_json::to_vec(&json!({
+        "provider": provider,
+        "photo_sha256": photo_sha,
+        "prompt": if saw_photo { &photo_prompt } else { &prompt },
+    }))
+    .map_err(|e| e.to_string())?;
+    let request_sha256 = sha256_bytes(&request_bytes);
+    let input_mode = if saw_photo {
         "survey RGB and region measurements"
     } else {
         "RGB-derived region measurements"
@@ -634,16 +674,8 @@ pub fn suggest(
         status: Decision::Pending,
         applied: None,
     }];
-    match choice["shape"].as_str().unwrap_or("") {
-        shape @ ("box" | "four_leg_table") => fields.push(Field {
-            field: "shape".into(),
-            value: shape.to_owned(),
-            status: Decision::Pending,
-            applied: None,
-        }),
-        "unknown" => {}
-        _ => return Err("Unsupported proposed collision shape".into()),
-    }
+    let (shape, parts) = proposed_shape(&choice, saw_photo)?;
+    fields.extend(shape);
 
     let flat_reference = if let Some((axis, dir, metres_per_px, flat_ref)) = scale {
         let mut lo = f64::INFINITY;
@@ -675,7 +707,7 @@ pub fn suggest(
         .unwrap_or_else(|| profile.runtime.default_binary().to_owned());
 
     Ok(Suggestion {
-        parts: Vec::new(),
+        parts,
         photo: photo_id.to_owned(),
         photo_sha256: photo_sha.to_owned(),
         provider: provider.to_owned(),
@@ -698,6 +730,26 @@ pub fn suggest(
 mod tests {
     use super::*;
     use image::Rgb;
+
+    #[test]
+    fn compound_proposals_require_an_image_and_a_bounded_parts_list() {
+        let ring = json!({
+            "kind":"ring", "center_mm":[0,0,4], "size_mm":[40,40,8],
+            "rotation_deg":[0,0,0], "srgb":[150,20,170], "hole_ratio":0.6
+        });
+        let mut proposal = json!({"shape":"compound","parts":[ring]});
+        let (shape, parts) = proposed_shape(&proposal, true).unwrap();
+        assert_eq!(shape.unwrap().value, "compound");
+        assert_eq!(parts[0].hole_ratio, 0.6);
+        assert!(proposed_shape(&proposal, false).is_err());
+        proposal["parts"] = json!([]);
+        assert!(proposed_shape(&proposal, true).is_err());
+        proposal["parts"] = Value::Array(vec![ring; 17]);
+        assert!(proposed_shape(&proposal, true).is_err());
+        let (shape, parts) = proposed_shape(&json!({"shape":"box"}), false).unwrap();
+        assert_eq!(shape.unwrap().value, "box");
+        assert!(parts.is_empty());
+    }
 
     #[cfg(unix)]
     #[test]

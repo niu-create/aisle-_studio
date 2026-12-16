@@ -33,6 +33,17 @@ fn read(path: &Path) -> Value {
         .unwrap_or_default()
 }
 
+// Native runs keep a reference to the bound task in controller.json rather
+// than a scene-task.json copy. Never use the currently active scene for history.
+fn native_task(dir: &Path) -> Option<Value> {
+    let controller = read(&dir.join("controller.json"));
+    let sha = controller["bound_task_sha256"].as_str()?;
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(read(&dir.parent()?.join("survey/tasks").join(format!("{sha}.json"))))
+}
+
 fn task_name(
     dir: &Path,
     r: &Value,
@@ -66,10 +77,22 @@ fn task_name(
         _ => {}
     }
     let robot = r["robot"].as_str().unwrap_or("");
-    if let Some(joint) = r["joint"].as_str() {
-        return format!("{robot} · {} · {joint}", tr("关节测试", "Joint test"));
+    // Whole-body controllers also report a representative joint.
+    let native = match r["kind"].as_str() {
+        Some("table-transfer") => Some(tr("抓取放置", "Pick and place")),
+        Some("visual-approach") => Some(tr("视觉接近", "Visual approach")),
+        Some("standing-inspection") => Some(tr("站立检查", "Standing inspection")),
+        _ => None,
+    };
+    if native.is_none() {
+        if let Some(joint) = r["joint"].as_str() {
+            return format!("{robot} · {} · {joint}", tr("关节测试", "Joint test"));
+        }
     }
-    let doc = read(&dir.join("scene-task.json"));
+    let mut doc = read(&dir.join("scene-task.json"));
+    if doc.is_null() && native.is_some() {
+        doc = native_task(dir).unwrap_or_default();
+    }
     if let Some(name) = doc["task_name"].as_str().filter(|s| !s.trim().is_empty()) {
         return name.to_owned();
     }
@@ -84,6 +107,9 @@ fn task_name(
             return task.name.clone();
         }
         return text.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
+    if let Some(kind) = native {
+        return format!("{robot} · {kind}");
     }
     match r["kind"].as_str() {
         Some("nano-right-fixed-transfer") => {
@@ -259,6 +285,22 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_recipes_keep_their_kind_even_when_a_joint_is_reported() {
+        for (kind, label) in [
+            ("table-transfer", "抓取放置"),
+            ("visual-approach", "视觉接近"),
+            ("standing-inspection", "站立检查"),
+            ("joint-inspection", "关节测试 · left_j2_pitch"),
+        ] {
+            let result = serde_json::json!({"robot":"Nano","kind":kind,"joint":"left_j2_pitch"});
+            assert_eq!(
+                task_name(Path::new("no-such-trial"), &result, &[], true),
+                format!("Nano · {label}")
+            );
+        }
+    }
+
     #[test]
     fn paging_preserves_global_indices() {
         let mut h = History::default();

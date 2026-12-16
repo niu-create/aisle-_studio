@@ -30,7 +30,8 @@ pub enum CodexSandbox {
     ReadOnly,
     WorkspaceWrite,
     /// No sandbox and no approval prompts: Codex may run any command, change any file the
-    /// operator's account can change, and use the network. Used only for the Full access policy.
+    /// operator's account can change, and use the network. Used for the opt-in Full access policy
+    /// or saved Codex YOLO runtime permissions.
     DangerFullAccess,
 }
 
@@ -53,7 +54,7 @@ impl CodexSandbox {
         }
     }
 
-    /// Camel-case for `turn/start` (`readOnly` / `workspaceWrite` / `dangerFullAccess`).
+    /// Camel-case tagged policy for `turn/start` (`readOnly` / `workspaceWrite` / `dangerFullAccess`).
     pub fn turn_start_policy(self) -> Value {
         match self {
             Self::ReadOnly => json!({ "type": "readOnly", "networkAccess": false }),
@@ -110,9 +111,12 @@ impl CodexLaunchConfig {
     /// Builds `codex app-server` CLI args. Uses pure-native `app-server --listen stdio://`
     /// when `mcp_bridge_binary` is empty (Hagency native bridge model), or injects optional
     /// `aisle_studio` MCP config when an explicit bridge binary path is supplied.
-    /// Never passes `--yolo` or `--dangerously-bypass-approvals-and-sandbox`.
     pub fn build_args(&self) -> Vec<String> {
-        let mut args = vec!["app-server".to_owned()];
+        let mut args = Vec::new();
+        if self.sandbox == CodexSandbox::DangerFullAccess {
+            args.push("--dangerously-bypass-approvals-and-sandbox".into());
+        }
+        args.push("app-server".to_owned());
         if self.mcp_bridge_binary.as_os_str().is_empty() {
             args.push("--listen".into());
             args.push("stdio://".into());
@@ -616,11 +620,8 @@ pub fn qualify_codex_native(
 
     let (auth_verified, account_label, auth_detail) = match acct {
         Ok(val) => {
-            let account_obj = val.get("account").filter(|v| !v.is_null());
-            let requires_auth = val
-                .get("requiresOpenaiAuth")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            let account_obj = val.get("account").and_then(Value::as_object);
+            let requires_auth = val.get("requiresOpenaiAuth").and_then(Value::as_bool);
             if let Some(acc) = account_obj {
                 let kind = acc
                     .get("type")
@@ -646,7 +647,7 @@ pub fn qualify_codex_native(
                     Some(label),
                     Some("Verified via native codex app-server account/read".into()),
                 )
-            } else if !requires_auth {
+            } else if requires_auth == Some(false) {
                 (
                     true,
                     Some("Custom provider".into()),

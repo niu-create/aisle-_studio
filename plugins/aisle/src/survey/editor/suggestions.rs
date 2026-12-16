@@ -2,7 +2,7 @@ use super::*;
 use dorobot_studio_core::runtime;
 use dorobot_studio_core::survey::suggestion::{Decision, Suggestion};
 use serde_json::json;
-use std::{io::Write, process::Stdio, sync::mpsc};
+use std::sync::mpsc;
 
 #[derive(Default)]
 pub(super) struct Review {
@@ -254,56 +254,28 @@ impl SurveyPane {
             }
             Some(json!({"axis":self.editor.axis,"length_m":length,"endpoints":ends}))
         };
-        let input=serde_json::to_vec(&json!({"photo":photo.id,"marks":marks,"description":self.field(cx,ids!(suggest_instruction)),
-            "name":self.field(cx,ids!(asset_name)),"flat_reference":reference})).map_err(|e|e.to_string())?;
+        let sheet = json!({
+            "photo": photo.id,
+            "marks": marks,
+            "description": self.field(cx, ids!(suggest_instruction)),
+            "name": self.field(cx, ids!(asset_name)),
+            "flat_reference": reference,
+        });
         let root = runtime::root();
-        let mut cmd =
-            dorobot_studio_core::api::aisle::python_command(&root).map_err(|e| e.to_string())?;
-        if provider == "codex" {
-            if let Some(profile) = std::fs::read(runtime::user_data().join("agent_profile.json"))
-                .ok().and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            {
-                if profile["runtime"].as_str() == Some("codex") {
-                    if let Some(model) = profile["model_or_profile"].as_str().filter(|m| !m.is_empty()) {
-                        cmd.env("AISLE_SURVEY_CODEX_MODEL", model);
-                    }
-                }
-            }
-        }
-        cmd.env("PYTHONIOENCODING", "utf-8");
-        cmd.arg(root.join("tools/aisle_workbench/asset_suggestions.py"))
-            .arg(
-                runtime::user_data()
-                    .join("aisle/survey/photos")
-                    .join(&photo.id),
-            )
-            .arg(provider)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let photo_dir = runtime::user_data()
+            .join("aisle/survey/photos")
+            .join(&photo.id);
         let (tx, rx) = mpsc::channel();
         self.editor.review.pending = Some(rx);
         self.suggestion_labels(cx);
         self.note(cx, "Reviewing the selected source photo…");
         std::thread::spawn(move || {
-            let work = (|| -> Result<Suggestion, String> {
-                let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-                let wrote = child
-                    .stdin
-                    .take()
-                    .ok_or("Missing suggestion input pipe")?
-                    .write_all(&input);
-                let out = child.wait_with_output().map_err(|e| e.to_string())?;
-                if !out.status.success() {
-                    return Err(String::from_utf8_lossy(&out.stderr)
-                        .lines()
-                        .last()
-                        .unwrap_or("Suggestion failed")
-                        .to_owned());
-                }
-                wrote.map_err(|e| e.to_string())?;
-                serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
-            })();
+            let work = dorobot_studio_core::api::asset_suggestions::suggest(
+                &photo_dir,
+                &sheet,
+                provider,
+                &root,
+            );
             let _ = tx.send(work);
             SignalToUI::set_ui_signal();
         });

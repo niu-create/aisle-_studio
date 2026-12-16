@@ -4,7 +4,6 @@
 //! Mandatory invariants:
 //! - Writes atomic `0600` `.mcp.json` containing NO capability tokens (inherited via spawn env only).
 //! - Startup acknowledgement timeout `>= 60,000 ms` (accounting for measured 19–22 s CLI startup).
-//! - Never passes `--dangerously-skip-permissions`.
 
 use crate::security::{
     apply_sanitized_env, write_owner_only_file, BridgeCredentials, ProcessGroupChild,
@@ -28,6 +27,7 @@ pub struct ClaudeLaunchConfig {
     pub mcp_bridge_args: Vec<String>,
     pub model: Option<String>,
     pub resume_session_id: Option<String>,
+    pub bypass_permissions: bool,
     pub ack_timeout_ms: u64,
 }
 
@@ -73,6 +73,7 @@ impl ClaudeLaunchConfig {
             mcp_bridge_args: Vec::new(),
             model,
             resume_session_id: None,
+            bypass_permissions: false,
             ack_timeout_ms: CLAUDE_MIN_ACK_MS,
         }
     }
@@ -84,6 +85,9 @@ impl ClaudeLaunchConfig {
             "stream-json".into(),
             "--verbose".into(),
         ];
+        if self.bypass_permissions {
+            args.push("--dangerously-skip-permissions".into());
+        }
         if let Some(mcp_path) = mcp_config_path {
             args.push("--mcp-config".into());
             args.push(mcp_path.to_string_lossy().into_owned());

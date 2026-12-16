@@ -1,80 +1,161 @@
 # AISLE Studio
 
-AISLE Studio is a standalone Makepad application for developing robot tasks with AISLE and Nexus. A new project opens on Robot. The five tabs follow the operator workflow, and an existing project reopens on its last tab. Adora Nano and Unitree G1 are the reference robots.
+**AISLE Studio** is a standalone, pure-Rust [Makepad](https://github.com/makepad/makepad) desktop workbench for developing, simulating, diagnosing, and evaluating robot tasks with **AISLE** and **Nexus 3D**.
+
+The core workflow runs **100% natively in Rust** — in-process **Nexus 3D (`nexus3d` + `rapier3d-urdf`)** GPU multibody physics on Apple Metal, pure-Rust **LeRobot v2.1** Parquet + MP4 dataset export and synchronized multi-panel Replay, pure-Rust local batch **Experiments** and **Batch evaluation**, a built-in Blender-style 3D **Mesh Editor**, and **native stdio coding-agent bridges** for **Codex**, **Claude Code**, and **Octos** — with **zero Python worker and zero MCP server required**.
+
+**Adora Nano** (dual-arm mobile manipulator, 17 DOF) and **Unitree G1** (humanoid, 29 DOF) are included as reference robots.
 
 [![AISLE Studio running the Nano transfer](media/nano-three-cubes.jpg)](media/nano-three-cubes-3x.mp4)
 
-[Watch the standalone app at 3× speed](media/nano-three-cubes-3x.mp4). Codex prepared the red, green, blue transfer and Nexus verified all three cubes settled on the coffee table. The 1 min 55 s recording shows the full app from Task through Evidence. [Run measurements](media/nano-three-cubes.json)
+- [Watch the Nano three-cube transfer at 3× speed](media/nano-three-cubes-3x.mp4) ([run measurements](media/nano-three-cubes.json))
+- [Watch the beginner walkthrough](media/beginner-walkthrough.mp4) ([measurements](media/beginner-walkthrough.json))
+- [3D Mesh modeling guide](docs/mesh-editor.md)
 
-Model and place native polygon assets in the Scene editor. [Mesh modeling guide](docs/mesh-editor.md)
+---
 
-## Install the macOS release candidate
+## Highlights
 
-Open `AISLE-Studio-0.1.0-rc.1-macOS-arm64.dmg`, drag **AISLE Studio** into **Applications**, then open it. The Apple Silicon app includes AISLE, Nexus on Metal, Python, FFmpeg, and the Adora Nano and Unitree G1 models with meshes. The reference tasks run offline. Codex and DeepSeek authoring use your separately configured provider.
+- **Pure-Rust Nexus 3D Physics (`dorobot-nexus-native`)** — URDF inspection, SHA-256 hashing, OBB collision conversion, closed-loop PD motor control on Apple Metal (with automatic CPU fallback), and live 640×400 articulated operator frames.
+- **Native Coding-Agent Integration (`dorobot-agent-bridge`)** — Dockable **Studio Agent** (`⌘J`, side or bottom dock) with local **⚙ Agent setup** onboarding for **Codex** (`codex app-server`), **Claude Code** (`claude -p --output-format stream-json`), and **Octos** (`octos serve --stdio` OUP). Live agents build scenes, synthesize controllers, run the full AISLE loop, and diagnose & repair failed trials directly from real telemetry.
+- **Host-Enforced Safety Gate** — Read-only/draft actions run safely with 1-click Undo; physical hardware/DDS and release actions raise a default-deny **Approval Modal** (`Esc` denies).
+- **Native 3D Scene & Mesh Editor** — Build or import rooms, register robot poses and room photos, and edit polygon meshes (`Subdivide`, `Extrude`, `Move`, `Rotate`, `Scale`, `Undo`/`Redo`, `Apply mesh`) with full revision history.
+- **Pure-Rust Experiments, Batch Evaluation & LeRobot Replay** — Run multi-seed local simulation batches with layout preview and retry, verify cohorts with 95% Wilson intervals and matched baseline comparison, export LeRobot v2.1 episodes (Parquet + H.264 MP4), and inspect synchronized 3D URDF + MP4 + Tracking Error + Signals panels in Replay.
+- **Themes & Bilingual Localization** — Instant **Dark / Light** theme switching (`⌘⇧L`) and full **English / Simplified Chinese (`中文`)** UI localization persisted across restarts.
 
-For a first run, choose **Robot → Unitree G1**, continue through **Scene → Task**, select **Use reference task**, then **Run → Start run**. Open **Evidence** to export and replay the episode. The RC uses ad-hoc signing. If macOS blocks the downloaded app, use **System Settings → Privacy & Security → Open Anyway** after the first launch attempt.
+---
 
-[Build and verify the installer](tools/release/README.md)
+## Use an existing agent account
 
-## Run from source
+Open **Agent setup** to see the Codex, Claude Code, and Octos installations Studio detected on this computer. On first launch, Studio checks each CLI and connects the first verified runtime in that order. Choose another signed-in runtime to switch. A saved provider selection or explicit disconnect takes precedence on later launches.
 
-The tested setup uses an Apple Silicon Mac, Rust, Python 3.13, uv, FFmpeg with development headers, and a GPU supported by Nexus. From this repository:
+Codex and Claude Code reuse their own signed-in sessions. For Octos, choose a local profile whose selected provider has an available credential. Credentials stay with the CLI. If you sign in or change a profile while Studio is open, select that runtime and click **Check local account**.
+
+To use the selected agent without its normal permission prompts, choose **Runtime permissions → YOLO · Bypass permissions**, then **Save local agent profile**. The next turn uses that provider’s bypass mode. Codex and Octos request full host access, and Claude Code skips its tool permission checks. Studio remembers this choice separately for each provider. Select **Standard** and save to restore the default for future turns. Studio’s own edit, hardware, and release approvals apply independently.
+
+---
+
+## Quick start (run from source)
+
+### Prerequisites
+
+- **Apple Silicon Mac** (macOS with Metal) or Linux/macOS CPU fallback
+- **Rust** toolchain (`cargo`)
+- **FFmpeg** with development headers (for MP4 encoding and Replay video decoding; e.g. `brew install ffmpeg` on macOS)
+- *Optional*: one or more local coding-agent CLIs installed and signed in (`codex`, `claude`, or `octos`) for AI-authored scenes, controllers, and live trial diagnosis. Built-in reference tasks run completely offline.
+
+### Build and run
 
 ```sh
-git clone https://github.com/moxin-org/AISLE.git ../aisle-workbench-runtime
-git -C ../aisle-workbench-runtime checkout --detach dbd34a71b6f82a011541b433306ca7e6a705e823
-export DOROBOT_AISLE_ROOT="$(cd ../aisle-workbench-runtime && pwd)"
-uv venv --python 3.13 .venv-aisle
-uv pip install --python .venv-aisle/bin/python numpy==2.5.5 pillow==13.0.0 dimforge-nexus3d==0.2.1 pyarrow==26.0.1 pyyaml==6.0.3 opencv-python-headless==5.1.0.95 scipy==1.18.1
+# Optional: fetch high-resolution Unitree G1 CAD meshes (Adora Nano meshes are bundled)
 python3 tools/fetch_robot_meshes.py g1
+
+# Launch pure-native AISLE Studio (no Python runtime or MCP server needed)
 cargo run --locked --bin aisle-studio
 ```
 
-Select **Use reference task** to inspect a shoulder without an authoring service. **Ask Codex** uses the authenticated Codex CLI. **DeepSeek via Octos** uses an installed Octos CLI with a configured DeepSeek profile. The selected author prepares the task program. The local simulation controller reads sensors and issues bounded motor commands.
+> **Legacy Python worker fallback**: Pure-Rust execution is the default. To explicitly route jobs through the legacy Python AISLE worker instead, set `DOROBOT_USE_PYTHON_WORKER=1` and point `DOROBOT_AISLE_PYTHON` / `DOROBOT_AISLE_ROOT` at your Python environment.
 
-1. **Robot** — select Adora Nano or Unitree G1, inspect the URDF and joint limits, and configure onboard sensing. For Nano, import a measured head and wrist camera survey under **Onboard calibration**.
-2. **Scene** — open or build the room. Use **Room registration** in the scene inspector to set the robot’s floor position and heading or register a fixed camera. Save a revision to bind a task to it.
-3. **Task** — choose the scene and perception inputs, describe the objective, and prepare the controller. A built-in reference task is available without a saved custom room.
-4. **Run** — start or repeat the simulation and watch its measurements. **Review robot** and **Review scene** return directly to setup.
-5. **Evidence** — inspect outcomes, compare trials, export a LeRobot episode or open Replay. **Preflight results** shows the recorded hardware check. Start a read-only adapter check in **Robot → Hardware preflight**.
+---
 
-Use ⌘1 through ⌘5 to switch tabs in that order.
+## Five-stage workflow (`⌘1` – `⌘5`)
 
-By default, sessions live in `~/Library/Application Support/AISLE Studio/aisle` on macOS and `~/.local/share/aisle-studio/aisle` on Linux. `DOROBOT_STUDIO_STATE_DIR` isolates a session. `DOROBOT_AISLE_PYTHON` selects an existing Python environment.
+A new session opens on **Robot**; existing sessions resume on the last active tab.
 
-To repeat a saved experiment on another Mac, select the registered worker under **Run → Repeat experiment**. Studio checks its robot model, shows its available slots, and imports the measured trial when the lease finishes. [Worker setup, cancellation and recovery](docs/product/aisle-studio/environment/experiments.md#run-on-a-registered-worker)
+1. **Robot (`⌘1`)** — Choose **Adora Nano** (17 DOF) or **Unitree G1** (29 DOF), toggle **Standard** or **Compliant** simulation fixtures, hash and inspect URDF kinematics, jog live forward kinematics in **Joint limits**, import measured head/wrist camera surveys under **Cameras**, and check DDS preflight readiness under **Hardware**.
+2. **Scene (`⌘2`)** — Start from the empty-scene launcher (**Ask Agent to Build & Optimize Room**, **Load Starter Cube**, **Build from Photos**, or **Skip → Built-in Room**), compose and register room layouts, edit native polygon assets in **Mesh Edit Mode** (`Tab`), and configure **Physics** conditions.
+3. **Task (`⌘3`)** — Bind a saved scene revision (or use the built-in reference room), review **Skill library**, write a task instruction, and prepare a controller with **Use reference task**, **Ask Codex**, **Ask Claude**, **Ask Octos**, or **Prepare with DeepSeek**.
+4. **Run (`⌘4`)** — Execute local **Nexus 3D** Apple Metal closed-loop physics with live 640×400 operator video and telemetry, launch multi-seed pure-Rust batches with layout preview and retry under **Experiments**, or connect to a registered **Remote worker** ([worker setup guide](docs/product/aisle-studio/environment/experiments.md#run-on-a-registered-worker)).
+5. **Evidence (`⌘5`)** — Inspect pass/fail outcomes and interactive joint-angle curves against target tolerances, click **✦ Diagnose & Fix** on a failed trial to have the connected coding agent diagnose telemetry, repair controller gains, and re-run to convergence, verify or compare cohorts under **Batch evaluation**, export pure-Rust **LeRobot v2.1** episodes, and inspect synchronized 3D + MP4 + Signals in **Replay**.
 
-To run a prepared controller through an installed Octos skill, use **Task → Skill library**. Choose the source and version, prepare the task, then use **Run**. Evidence records the bridge request and the package that actually executed. [Install and verify the SPEC bridge](docs/product/aisle-studio/environment/spec-skills.md)
+### Keyboard shortcuts
 
-## Verify the windowless app
+| Shortcut | Action |
+| --- | --- |
+| `⌘1` – `⌘5` | Switch between **Robot**, **Scene**, **Task**, **Run**, and **Evidence** |
+| `⌘J` | Toggle the dockable **Studio Agent** drawer |
+| `⌘⇧L` | Toggle **Dark / Light** theme |
+| `Tab` | Toggle **Object Mode / Mesh Edit Mode** in Scene |
+| `Esc` | Deny an active host safety approval prompt |
 
-With the workspace built and the runtime configured, run the native smoke check from a fresh session. It selects G1, inspects its reference shoulder movement in Nexus, exports the episode, opens Replay and verifies that Evidence restores the same trial on restart.
+---
+
+## Session storage & environment variables
+
+Sessions default to `~/Library/Application Support/AISLE Studio/aisle` on macOS and `~/.local/share/aisle-studio/aisle` on Linux.
+
+- `DOROBOT_STUDIO_STATE_DIR` — isolate session data, saved agent profiles, scenes, batches, and trials into a custom directory.
+- `DOROBOT_NEXUS_FORCE_CPU=1` — force CPU physics fallback instead of Apple Metal.
+- `DOROBOT_USE_PYTHON_WORKER=1` — opt into the legacy external Python worker (disabled by default).
+
+---
+
+## Install the macOS release candidate
+
+Open `AISLE-Studio-0.1.0-rc.1-macOS-arm64.dmg`, drag **AISLE Studio** into **Applications**, and launch it. The bundle uses ad-hoc signing; if macOS blocks the first launch, allow it under **System Settings → Privacy & Security → Open Anyway**.
+
+[Build and verify the installer](tools/release/README.md)
+
+---
+
+## Architecture
+
+| Crate / Plugin | Responsibility |
+| --- | --- |
+| `aisle-studio` (`src/`) | Top-level Makepad shell, 5-stage navigation, dockable Studio Agent (`agent_panel.rs`), local CLI onboarding (`agent_onboarding.rs`), host safety approval modal (`approval_modal.rs`), and bilingual/theme coordination. |
+| `crates/dorobot-nexus-native` | Pure-Rust in-process `nexus3d` + `rapier3d-urdf` Apple Metal / CPU physics engine, URDF inspector, OBB mesh collider conversion, and 640×400 operator preview renderer. |
+| `crates/dorobot-agent-bridge` | Native stdio transports for Codex (`app-server`), Claude Code (`stream-json`), and Octos (`serve --stdio` OUP), local CLI qualification, sanitized process environments, and host security dispatcher. |
+| `crates/dorobot-studio-core` | Core workbench API, pure-Rust LeRobot v2.1 Parquet + MP4 writer, native cohort evaluator, bilingual `i18n` (`en` / `zh-CN`), and multi-panel Replay UI (`play.rs`, `time_series_plot.rs`). |
+| `plugins/aisle` | Robot, Scene (3D editor & polygon mesh modeler), Task, Run (live simulation & pure-Rust batch Experiments), and Evidence panels. |
+| `crates/dorobot-ux` | Shared design-system tokens, theme shaders, buttons, chips, and `Spark` telemetry charts. |
+
+---
+
+## Verification & testing
+
+### Rust workspace tests (including Apple Metal Nano & G1 closed-loop physics)
 
 ```sh
-python3 tools/check_headless.py --studio target/debug/aisle-studio \
-  --remote "$(command -v makepad-remote)" --session /tmp/aisle-g1-smoke
+cargo test --workspace
 ```
 
-For the complete Survey, Scene, Task, Run and Evidence workflows, submit the native suite to a registered Makepad DevHub worker. A separate focused job exercises both authenticated photo-review providers. [DevHub commands and qualification](docs/product/aisle-studio/environment/devhub/README.md)
+### Native offscreen UI verification suites
 
-## Screen recording
-
-Build `makepad-remote` from the same Makepad revision as `Cargo.lock`. To record a fresh Codex-authored three-cube transfer, run the following in the environment above. Choose a new session directory and output filename for each take.
+Build `makepad-remote` from the same Makepad revision as `Cargo.lock`, then run the pure-native offscreen verification scripts:
 
 ```sh
-python3 tools/record_demo.py --studio target/debug/aisle-studio \
+cargo build --bin aisle-studio
+
+# Five-stage navigation, responsive sizes (1024×768–1440×900), Nano camera calibration, G1 inspection & room registration
+python3 tools/check_navigation.py --studio ./target/debug/aisle-studio \
+  --remote "$(command -v makepad-remote)" --session /tmp/aisle-check-nav --backend offscreen
+
+# Dark/Light themes, EN/zh-CN localization, 0 layout overruns, and restart persistence
+python3 tools/check_i18n_and_theme.py --studio ./target/debug/aisle-studio \
+  --remote "$(command -v makepad-remote)" --session /tmp/aisle-check-i18n --backend offscreen
+
+# Windowless end-to-end smoke check
+python3 tools/check_headless.py --studio ./target/debug/aisle-studio \
+  --remote "$(command -v makepad-remote)" --session /tmp/aisle-smoke
+```
+
+### Screen recording
+
+```sh
+python3 tools/record_demo.py --studio ./target/debug/aisle-studio \
   --remote "$(command -v makepad-remote)" --session /tmp/aisle-nano-demo \
   --output /tmp/aisle-nano-3x.mp4
 ```
 
-The recorder captures the complete app window with no desktop window visible. Makepad’s `offscreen` backend provides rendered pixels. Its `headless` backend is available for input and state checks. The recorder uses elapsed wall time for 3× playback, including controller preparation, simulation, and the final Evidence page.
+Makepad's `offscreen` backend renders full window frames headlessly without requiring a visible desktop window.
 
-## Product and provenance
+---
 
-The current review covers the five-tab workflow from Robot through Evidence. [Navigation review and native screenshots](docs/product/aisle-studio/environment/robot-first/README.md)
+## Architecture decisions & docs
 
-The native executable, navigation and session storage belong to this repository. The original four robotics pages, Nexus worker, model assets and shared UI libraries were extracted from [the validated source revision](https://github.com/dorobot-org/dorobot-studio/tree/e490c9f73ce2a6d63416880e33305cfbdcc50a2b). The asset directories retain their provenance records. The original integration PR is independent of this repository.
-
-[Product requirements](docs/product/aisle-studio/PRD.md) · [Generated environment design](docs/product/aisle-studio/environment/design-review.md) · [Earlier environment UX review](docs/product/aisle-studio/environment/native-design/README.md) · [Nano and G1 qualification results](docs/product/aisle-studio/environment/skill-qualification/README.md)
-
-[Original inspection workbench design](docs/product/aisle-studio/design-review.md) · [AISLE runtime](https://github.com/moxin-org/AISLE)
+- [ADR 0001 — Unified Studio Shell & Workflow Consolidation](docs/adr/0001-unified-studio-shell-and-workflow-consolidation.md)
+- [ADR 0002 — Unified Design System & Bilingual i18n](docs/adr/0002-unified-design-system-and-bilingual-i18n.md)
+- [ADR 0003 — Guided Workflow, Agent Panel & Dynamic Control](docs/adr/0003-guided-workflow-agent-panel-and-dynamic-control.md)
+- [Mesh Modeling Guide](docs/mesh-editor.md) · [SPEC Skills Bridge](docs/product/aisle-studio/environment/spec-skills.md) · [DevHub Qualification](docs/product/aisle-studio/environment/devhub/README.md)
+- [Product Requirements](docs/product/aisle-studio/PRD.md) · [Navigation Review](docs/product/aisle-studio/environment/robot-first/README.md) · [Qualification Results](docs/product/aisle-studio/environment/skill-qualification/README.md)
+- [Original Workbench Design](docs/product/aisle-studio/design-review.md) · [AISLE Runtime](https://github.com/moxin-org/AISLE)

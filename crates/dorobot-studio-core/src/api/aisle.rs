@@ -1910,6 +1910,7 @@ impl Workbench {
                         // agent runs while answering is not shown to the operator: it is always
                         // asked in the read-only sandbox, whatever policy the panel agent has.
                         profile.policy = synthesis_policy(profile.policy);
+                        profile.yolo_runtimes.clear();
                         profile.runtime = match planner {
                             Planner::OctosDeepSeek => dorobot_agent_bridge::RuntimeKind::Octos,
                             _ => profile.runtime,

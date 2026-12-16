@@ -3,6 +3,7 @@
 //! and pure `ChatModel` for AISLE Studio (ADR 0003).
 
 pub mod mcp_bridge;
+mod runtime_path;
 pub mod security;
 pub mod transports;
 pub mod types;

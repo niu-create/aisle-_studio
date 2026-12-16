@@ -3,9 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// Supported local coding-agent runtimes configured on the dedicated Onboarding page (ADR 0003 D2b/D3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeKind {
     Codex,
@@ -330,6 +331,8 @@ pub struct CodexThread {
     pub id: String,
     pub cwd: std::path::PathBuf,
     pub policy: AgentPolicy,
+    #[serde(default)]
+    pub yolo: bool,
     pub model: String,
 }
 
@@ -497,6 +500,86 @@ pub struct ProviderProbe {
     pub live_models: Vec<(String, String)>,
 }
 
+/// Which locally verified session Studio may attach after asynchronous account checks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AccountPreference {
+    #[default]
+    FirstVerified,
+    Selected,
+    Disconnected,
+}
+
+impl AccountPreference {
+    pub fn verified_runtime(
+        self,
+        selected: RuntimeKind,
+        probes: &[ProviderProbe],
+    ) -> Option<RuntimeKind> {
+        match self {
+            Self::Disconnected => None,
+            Self::Selected => probes
+                .iter()
+                .find(|p| p.runtime == selected && p.auth_verified)
+                .map(|p| p.runtime),
+            Self::FirstVerified => {
+                for rt in RuntimeKind::ALL {
+                    if let Some(p) = probes.iter().find(|p| p.runtime == rt && p.installed) {
+                        if p.auth_verified {
+                            return Some(rt);
+                        }
+                        // Wait for the preferred installed provider before choosing a fallback.
+                        if p.auth_detail.is_none() {
+                            break;
+                        }
+                    }
+                }
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+
+    #[test]
+    fn startup_switching_and_disconnect_use_only_the_selected_verified_session() {
+        use RuntimeKind::{ClaudeCode, Codex, Octos};
+        let mut probes = RuntimeKind::ALL.map(|runtime| ProviderProbe {
+            runtime,
+            installed: true,
+            auth_verified: runtime == ClaudeCode,
+            account_label: None,
+            auth_detail: None,
+            binary_path: None,
+            version: None,
+            discovered_profiles: Vec::new(),
+            live_models: Vec::new(),
+        });
+        let auto = AccountPreference::FirstVerified;
+        let selected = AccountPreference::Selected;
+        assert_eq!(auto.verified_runtime(Codex, &probes), None);
+        probes[0].auth_detail = Some("signed out".into());
+        assert_eq!(auto.verified_runtime(Codex, &probes), Some(ClaudeCode));
+        assert_eq!(selected.verified_runtime(Octos, &probes), None);
+        probes[2].auth_verified = true;
+        assert_eq!(selected.verified_runtime(Octos, &probes), Some(Octos));
+        probes[0].auth_verified = true;
+        assert_eq!(auto.verified_runtime(Codex, &probes), Some(Codex));
+        assert_eq!(
+            selected.verified_runtime(ClaudeCode, &probes),
+            Some(ClaudeCode)
+        );
+        assert_eq!(
+            AccountPreference::Disconnected.verified_runtime(ClaudeCode, &probes),
+            None
+        );
+        probes[1].auth_verified = false;
+        assert_eq!(selected.verified_runtime(ClaudeCode, &probes), None);
+    }
+}
+
 /// Persisted local agent profile (never contains API keys or tokens).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalAgentProfile {
@@ -504,6 +587,8 @@ pub struct LocalAgentProfile {
     pub model_or_profile: String,
     pub reasoning_effort: String,
     pub policy: AgentPolicy,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub yolo_runtimes: BTreeSet<RuntimeKind>,
     pub connected: bool,
     pub custom_workspace: Option<String>,
 }
@@ -515,6 +600,7 @@ impl Default for LocalAgentProfile {
             model_or_profile: "gpt-5.4".into(),
             reasoning_effort: "medium".into(),
             policy: AgentPolicy::PreviewFirst,
+            yolo_runtimes: BTreeSet::new(),
             connected: false,
             custom_workspace: None,
         }
