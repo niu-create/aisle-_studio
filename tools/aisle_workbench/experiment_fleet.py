@@ -49,7 +49,11 @@ def capabilities(root, alias, plan):
 
 
 def build_request(controller, job, row, trial):
-    envelope = {"configuration": job["configuration"], "manifest": dict(row)}
+    # Older registered workers consume the resolved boolean, not the batch policy.
+    config = dict(job["configuration"])
+    if "record_video" in row:
+        config["record_cameras"] = row["record_video"]
+    envelope = {"configuration": config, "manifest": dict(row)}
     plan = json.loads(controller.read_bytes())
     if row["recording"]["agent_history"]:
         with tempfile.TemporaryDirectory() as tmp:

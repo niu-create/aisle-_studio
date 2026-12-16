@@ -482,6 +482,10 @@ impl Survey {
             );
             let photo: Photo = serde_json::from_slice(
                 &fs::read(self.photos().join(id).join("photo.json"))
+                    .or_else(|e| match e.kind() {
+                        ErrorKind::NotFound => fs::read(self.photo_metadata(id)),
+                        _ => Err(e),
+                    })
                     .context("Source photo is missing")?,
             )?;
             for suggestion in draft.suggestions.iter().filter(|s| s.photo == *id) {
@@ -798,6 +802,8 @@ mod tests {
             ("tabletop", [0., 0., 0.45], [0.8, 0.5])
         );
         let mut edited = first.clone();
+        // A historical measurement must remain editable after deleting its photo.
+        survey.delete_photo(&photo)?;
         let endpoint = [290., 90.];
         edited.photos.get_mut(&photo.id).unwrap().rulers[0][1] = endpoint;
         let second = survey.save_asset(&edited)?;

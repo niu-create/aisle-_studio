@@ -16,7 +16,7 @@ import time
 from uuid import UUID, uuid4
 
 from authored_scene import load as compile_task
-from experiment import encode, recordings, sample, schedule, seeds, sha
+from experiment import encode, recorded_frames, recordings, sample, schedule, seeds, sha, video_requested
 from experiment_recording import now
 from worker import describe, digest, matches_bound
 
@@ -234,6 +234,8 @@ def include_retries(folder, job):
             "sample_sha256",
             "channels",
             "worker",
+            "record_video",
+            "video_frames",
         ):
             row.pop(k, None)
         row.update(
@@ -282,6 +284,7 @@ def finish(folder, job, row, code, *, failure_reason=None):
             else f"Worker ended before publishing a verdict (exit {code})"
         )
     row.update(status=status, reason=reason, ended=now())
+    row["video_frames"] = recorded_frames(path, measured) if row.get("record_video") else 0
     channels = {}
     for key, name in [
         ("robot_trace", "robot-trace.jsonl"),
@@ -330,6 +333,8 @@ def alive(pid, path):
 
 
 def execute_row(folder, job, row):
+    if "record_video" not in row:
+        row["record_video"] = video_requested(job, row)
     if "worker" in job:
         from experiment_fleet import execute
         try:
@@ -401,7 +406,7 @@ def execute_row(folder, job, row):
             "--experiment-run",
             str(path / "request.json"),
         ]
-        if not job["configuration"].get("record_cameras", True):
+        if not row["record_video"]:
             args.append("--observations-only")
         with (path / "worker.log").open("a") as log:
             child = subprocess.Popen(

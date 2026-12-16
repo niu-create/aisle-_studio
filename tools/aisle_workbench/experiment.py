@@ -274,7 +274,61 @@ def sample(task, config, seed):
     return layout
 
 
+def video_policy(config):
+    if type(config.get("record_cameras", True)) is not bool:
+        raise ValueError("Choose whether to record cameras")
+    if "video_policy" not in config:
+        return None
+    rule = config["video_policy"]
+    if (not isinstance(rule, dict) or rule.get("mode") not in ("first", "success")
+            or type(rule.get("limit")) is not int or rule["limit"] < 1):
+        raise ValueError("Choose first or success and a positive video limit")
+    return rule
+
+
+def video_requested(job, row):
+    """Freeze the decision only when an attempt starts, including a retry."""
+    config = job["configuration"]
+    rule = video_policy(config)
+    if not config.get("record_cameras", True):
+        return False
+    if rule is None:
+        return True
+    if rule["mode"] == "first":
+        return row["repetition"] <= rule["limit"]
+    successes = {
+        r["run_id"] for r in job["repetitions"]
+        if r["status"] == "completed" and r.get("outcome", {}).get("passed") is True
+        and r.get("record_video") is True and r.get("video_frames", 0) > 0
+    }
+    return len(successes) < rule["limit"]
+
+
+def recorded_frames(path, measured):
+    """Count synchronized camera samples, not simulation steps or preview frames."""
+    if not measured or measured.get("recording") is False:
+        return 0
+    try:
+        samples = json.loads((path / "recording.json").read_bytes())["samples"]
+        count = measured.get("recorded_frames", measured.get("frames", len(samples)))
+        if (not isinstance(samples, list) or type(count) is not int
+                or not count or count != len(samples)):
+            return 0
+        camera = path / "camera"
+        streams = ([camera / name for name in ("head", "left_wrist", "right_wrist")]
+                   if measured.get("kind") == "table-transfer" else [camera])
+        for stream in streams:
+            for i in range(count):
+                frame = stream / f"{i:04d}.png"
+                if not frame.is_file() or not frame.stat().st_size:
+                    return 0
+        return count
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
 def recordings(config, index):
+    video_policy(config)
     row = dict(config["recording"])
     overrides = config.get("overrides", {})
     if any(
