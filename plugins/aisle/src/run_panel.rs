@@ -512,7 +512,8 @@ impl Panel {
             let lang = dorobot_studio_core::i18n::language();
             let zh = lang == dorobot_studio_core::i18n::Language::Chinese;
             let step = w.progress["step"].as_u64().unwrap_or(1);
-            let sim_s = step.saturating_sub(1) as f64 * 0.01;
+            let sim_s = w.progress["elapsed_sim_s"].as_f64()
+                .unwrap_or_else(|| step.saturating_sub(1) as f64 * 0.01);
             let state = w.progress["state"].as_str().unwrap_or("Starting");
             let target = w.progress["color"].as_str().unwrap_or("Target");
             let picked = w.progress["cubes_picked"].as_u64();
@@ -520,18 +521,27 @@ impl Panel {
             let total = w.progress["cubes_total"].as_u64();
             if let (Some(picked), Some(placed), Some(total)) = (picked, placed, total) {
                 let backend = match w.progress["backend"].as_str() {
+                    Some("nexus-contact") if zh => "Nexus3D · 接触仿真（预设底盘路径）",
+                    Some("nexus-contact") => "Nexus3D · Contact simulation (prescribed base)",
                     Some("metal") => "Nexus3D · Apple Metal",
                     Some("cpu") => "Nexus3D · CPU",
                     _ => "Nexus3D Native",
                 };
                 let contacts = w.progress["env_contacts"].as_u64().unwrap_or(0);
+                let steps = match w.progress["total_steps"].as_u64() {
+                    Some(n) if n > 0 && w.progress["backend"] == "nexus-contact" => {
+                        if zh { format!("\n物理步数：{step} / {n}") }
+                        else { format!("\nPhysics steps: {step} / {n}") }
+                    }
+                    _ => String::new(),
+                };
                 if zh {
                     format!(
-                        "{state} · 目标 {target}\n引擎：{backend}\n已抓起：{picked}/{total} · 已放稳：{placed}/{total}\n仿真时间：{sim_s:.1} s · 障碍碰撞：{contacts}"
+                        "{state} · 目标 {target}\n引擎：{backend}\n已抓起：{picked}/{total} · 已放稳：{placed}/{total}\n仿真时间：{sim_s:.1} s · 障碍碰撞：{contacts}{steps}"
                     )
                 } else {
                     format!(
-                        "{state} · {target}\nEngine: {backend}\nLifted: {picked}/{total} · Placed: {placed}/{total}\nSimulated: {sim_s:.1} s · Obstacle contacts: {contacts}"
+                        "{state} · {target}\nEngine: {backend}\nLifted: {picked}/{total} · Placed: {placed}/{total}\nSimulated: {sim_s:.1} s · Obstacle contacts: {contacts}{steps}"
                     )
                 }
             } else {
@@ -613,6 +623,12 @@ impl Panel {
                 format!(
                     "{status_line}\n\nEngine: {backend}\nJoint: {joint}\nTarget: {target:+.4} rad\nMeasured: {angle:+.5} rad\nError: {err:+.5} rad\nPhysics steps: {step} / {total_steps}{env_line}"
                 )
+            }
+        } else if let Some([[wx, wy], [bx, by]]) = w.floor_pair_goals() {
+            if zh {
+                format!("就绪 · Nano 右臂 · Nexus3D 接触仿真（预设底盘路径）\n地面落点（世界坐标，米）\n白块 ({wx}, {wy}) → 黑块 ({bx}, {by})\n松爪后检查位置和稳定性，失败时只重试未完成的物块。")
+            } else {
+                format!("Ready · Nano right arm · Nexus3D contact simulation (prescribed base)\nFloor targets in world coordinates (m)\nWhite ({wx}, {wy}) → Black ({bx}, {by})\nCheck stability after release and retry only the unfinished pickup.")
             }
         } else if w.plan["kind"] == "table-transfer" {
             let lang = dorobot_studio_core::i18n::language();

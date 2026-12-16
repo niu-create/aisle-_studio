@@ -1485,6 +1485,9 @@ pub fn run_native_simulation(req: &NativeSimRequest) -> io::Result<NativeSimOutc
     let ctrl_bytes = fs::read(&req.controller_path)?;
     let controller_hash = hex_lower(&Sha256::digest(&ctrl_bytes));
     let mut fields: Value = serde_json::from_slice(&ctrl_bytes)?;
+    if fields["kind"] == "floor-pair-transfer" {
+        return Err(io::Error::other("双块地面定点任务需要 Studio 本地接触仿真，请在「运行 → 仿真」中运行。"));
+    }
     // Python transfer plans identify the cubes by color and omit joint-sweep fields.
     if fields["kind"] == "table-transfer" {
         let fields = fields
