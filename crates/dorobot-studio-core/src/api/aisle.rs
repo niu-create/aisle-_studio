@@ -1,5 +1,6 @@
 //! Local simulation jobs shared by the four AISLE Studio panels.
 mod room_pair;
+mod floor_pair;
 pub use dorobot_nexus_native::{LiveCadenceBasis, LiveViewControl, LiveViewMode, SimViewWindow};
 mod fleet_watch;
 pub const MIN_ENV_OBJECT_EXTENT_M: f64 = 0.00001;
@@ -1861,8 +1862,15 @@ impl Workbench {
                         // Python worker does it; checked first, so nothing is prepared without it.
                         let spec_skill =
                             lock_selected_skill(&skill_studio, &skill_state, &skill_robot)?;
+                        let floor_goals = if robot.eq_ignore_ascii_case("Nano") {
+                            floor_pair::resolve(&task, active_bound.as_ref().map(|(_, p)| p.as_path()))?
+                        } else {
+                            None
+                        };
                         if planner == Planner::Reference {
-                            if is_nano_pickup {
+                            if let Some(goals) = floor_goals {
+                                floor_pair::prepare(&run_dir, &urdf_path, &task, &provider, goals, None)?;
+                            } else if is_nano_pickup {
                                 dorobot_nexus_native::prepare_pickup_controller(
                                     &robot,
                                     &urdf_path,
@@ -1925,7 +1933,12 @@ impl Workbench {
                                 format!("prior_result={res}\nprior_controller={prev_ctrl}")
                             })
                             .unwrap_or_else(|| "none (first synthesis)".into());
-                        if is_nano_pickup {
+                        if is_nano_pickup || floor_goals.is_some() {
+                            let instruction = if floor_goals.is_some() {
+                                "Fixed floor destinations are specified by the user. Return 白色方块 and 黑块 in that order and no target_surfaces. Do not substitute a table or a platform."
+                            } else {
+                                "Select the ordered target_objects to pick up and target_surfaces to place them on."
+                            };
                             let bound_objs_json = serde_json::to_string(&bound_objects)
                                 .unwrap_or_else(|_| "[]".into());
                             let bound_surfs_json = serde_json::to_string(&bound_surfaces)
@@ -1936,7 +1949,7 @@ impl Workbench {
                                  Bound scene target objects: {bound_objs_json}\n\
                                  Bound scene target surfaces: {bound_surfs_json}\n\
                                  Prior trial feedback:\n{feedback_summary}\n\
-                                 Select the ordered target_objects to pick up and target_surfaces to place them on.\n\
+                                 {instruction}\n\
                                  Respond with ONLY a single JSON object (no markdown): \
                                  {{\"kind\":\"table-transfer\",\"target_objects\":[\"...\"],\"target_surfaces\":[\"...\"],\"rationale\":\"<1 sentence>\"}}"
                             );
@@ -1951,6 +1964,11 @@ impl Workbench {
                             )
                             .map_err(|e| e.to_string());
                             let proposal = pickup_agent_proposal(reply)?;
+                            if let Some(goals) = floor_goals {
+                                floor_pair::prepare(&run_dir, &urdf_path, &task, profile.runtime.default_binary(), goals, proposal.rationale)?;
+                                attach_camera_profile(&run_dir, spec_skill);
+                                return Ok(());
+                            }
                             let objs = if proposal.target_objects.is_empty() {
                                 bound_objects
                             } else {
@@ -2152,6 +2170,11 @@ impl Workbench {
                     },
                     None => None,
                 };
+                match self.run_floor_pair(&out_dir, bound_scene_path.as_deref(), &controller_path, running_status) {
+                    Ok(true) => return Some(Ok(())),
+                    Err(e) => return Some(Err(e)),
+                    Ok(false) => {}
+                }
                 if let Err(e) = fs::create_dir_all(&out_dir) {
                     return Some(Err(e));
                 }
