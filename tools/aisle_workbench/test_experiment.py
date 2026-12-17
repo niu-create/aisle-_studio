@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 from pathlib import Path
 import tempfile
 import unittest
@@ -18,6 +19,89 @@ class ExperimentTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.task, self.config = experiment_fixture(self.root)
+
+    def test_object_variation_switches_and_manual_precedence(self):
+        before = copy.deepcopy(self.task)
+        cfg = self.config | {"parameters": []}
+        original = sample(self.task, cfg, 42)
+
+        def vary(**flags):
+            return sample(self.task, cfg | {"object_variation": flags}, 42)
+
+        self.assertEqual(original, vary(position=False, yaw=False))
+        with self.assertRaises(ValueError):
+            vary(position="false")
+        position = vary(position=True)["scene"]["instances"][1]
+        yaw = vary(yaw=True)["scene"]["instances"][1]
+        red = self.task["scene"]["instances"][1]
+        self.assertNotEqual(position["position_m"], red["position_m"])
+        self.assertEqual(position["yaw_deg"], red["yaw_deg"])
+        self.assertNotEqual(yaw["yaw_deg"], red["yaw_deg"])
+        self.assertEqual(yaw["position_m"], red["position_m"])
+        self.assertEqual(self.task, before)
+        cfg.update(
+            pose_edits={"object-red": {"x": 0.81}},
+            parameters=[
+                dict(
+                    name="Yaw",
+                    type="number",
+                    unit="deg",
+                    default=90,
+                    binding=dict(kind="yaw", instance="object-red"),
+                )
+            ],
+            active_start_areas=["object-blue"],
+        )
+        self.task["scene"]["instances"][2]["start_area"] = dict(
+            support=None, bounds_m=[[1, 1], [2, 2]]
+        )
+        self.assertEqual(vary(position=True, yaw=True), sample(self.task, cfg, 42))
+
+    def test_object_variation_keeps_box_top_floor_and_fixed_layout(self):
+        from authored_scene import load
+
+        # An object at the edge of a rotated table without an explicit support link.
+        scene = self.task["scene"]
+        table, red, blue = scene["instances"][:3]
+        table["yaw_deg"] = 90
+        red.update(position_m=[0.321, 0.2, 0.0], yaw_deg=71)
+        blue.update(position_m=[0.37, 1.0, 0.5743], yaw_deg=40)
+        path = self.root / "task.json"
+        path.write_text(json.dumps(self.task))
+        cfg = self.config | {
+            "parameters": [],
+            "object_variation": dict(position=True, yaw=True),
+        }
+        job = schedule(cfg, self.task, "t", "c", "r")
+        results = set()
+        for seed in range(32):
+            layout = sample(self.task, job["configuration"], seed)
+            self.assertEqual(layout, sample(self.task, cfg, seed))
+            load(path, sampled=layout)
+            self.assertFalse(layout["materials"])
+            items = layout["scene"]["instances"]
+            self.assertEqual(items[0], table)
+            self.assertEqual(items[3:], scene["instances"][3:])
+            for item, base in zip(items[1:3], [red, blue]):
+                self.assertLessEqual(
+                    math.dist(item["position_m"], base["position_m"]), 0.05
+                )
+                self.assertEqual(item["position_m"][2], base["position_m"][2])
+                self.assertLessEqual(abs(item["yaw_deg"] - base["yaw_deg"]), 15)
+            angle = math.radians(items[2]["yaw_deg"])
+            extent = 0.02 * (abs(math.cos(angle)) + abs(math.sin(angle)))
+            self.assertLessEqual(items[2]["position_m"][0] + extent, 0.4000001)
+            results.add(tuple(items[2]["position_m"]))
+        self.assertGreater(len(results), 1)
+
+    def test_tight_named_support_keeps_pose_instead_of_overhanging(self):
+        table, red = self.task["scene"]["instances"][:2]
+        self.task["assets"][0]["geometry"]["surfaces"][0]["size_m"] = [0.04, 0.04]
+        red.update(position_m=[0, 1.0, 0.5743], support=self.task["placement"])
+        cfg = self.config | {"object_variation": dict(position=True, yaw=True)}
+        result = sample(self.task, cfg, 42)
+        self.assertEqual(result["scene"]["instances"][:2], [table, red])
+        self.assertFalse(result["values"]["Red cube X"]["applied"])
 
     def test_scene_ranges_are_opt_in_pinned_and_share_binding_conflict_checks(self):
         scene = self.task["scene"]

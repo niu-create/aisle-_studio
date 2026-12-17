@@ -143,8 +143,10 @@ def main():
         app.click(ep + "count")
         app.act("key", "w=0", "c=KeyA", "logo=1", "wait=1")
         app.act("text", "w=0", "t=1", "wait=1")
-        app.click(ep + "trace")
-        app.click(ep + "history")
+        app.click(ep + "advanced")
+        for key in ("trace", "history"):
+            app.scroll_to(ep + key, ep + "form")
+            app.click(ep + key)
         app.click(ep + "start")
         show(ep + "feedback", "Batch started")
         show(ep + "rows", "completed", 300)

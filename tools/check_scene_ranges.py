@@ -137,6 +137,7 @@ def main():
         )
         click("tabs.plugin_tab_aisle_run")
         click("aisle_run.experiment_mode")
+        click(run + "advanced")
         if args.worker:
             aliases = [
                 "local",
@@ -156,7 +157,7 @@ def main():
             click(run + "trace", form)
             click(run + "history", form)
         field(run + "count", 2, form)
-        click(run + "cameras", form)
+        choose(run + "cameras", 3, form)
         click(run + "preview")
         show(run + "preview_status", "Seed 42")
         assert "Window light" not in app.control(run + "preview_values")["text"]
@@ -165,7 +166,7 @@ def main():
             choose(run + "rule", idx, form)
             click(run + "rule_toggle", form)
             show(run + "rule_toggle", "Disable")
-        click(run + "save")
+        click(run + "save", form)
         saved = next((folder / "state/aisle/experiment-configs").glob("*.json"))
         assert read(saved)["active_scene_rules"] == [r[0] for r in definitions]
         click(run + "preview")
@@ -223,6 +224,7 @@ def main():
             click("aisle_robot." + args.robot.lower())
             click("tabs.plugin_tab_aisle_run")
             click("aisle_run.experiment_mode")
+            click(run + "advanced")
             show(run + "worker_info", "slots occupied")
         terminal = re.compile(
             r"\bSeed \d+\s+(completed|failed|cancelled|skipped)\s+Trace"
@@ -239,6 +241,7 @@ def main():
         click("aisle_robot." + args.robot.lower())
         click("tabs.plugin_tab_aisle_run")
         click("aisle_run.experiment_mode")
+        click(run + "advanced")
         choose(run + "rule", 1, form)
         show(run + "rule_toggle", "Disable")
         show(run + "rule_info", "Surface friction")

@@ -271,6 +271,14 @@ def sample(task, config, seed):
         layout["placements"] = sample_areas(
             effective["scene"], effective["assets"], selected, region_seed, occupied
         )
+    variation = config.get("object_variation", {})
+    if (not isinstance(variation, dict) or set(variation) - {"position", "yaw"}
+            or any(type(v) is not bool for v in variation.values())):
+        raise ValueError("Choose position and yaw variation independently")
+    if any(variation.values()):
+        from start_areas import vary_objects
+
+        vary_objects(effective, variation, seed, occupied, selected, values)
     return layout
 
 

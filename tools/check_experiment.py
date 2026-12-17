@@ -196,7 +196,7 @@ def main():
         )
 
     form_controls = set(
-        "name count seed_mode seed scope trace history cameras inherit features feature type units binding a b axis default low high choices feature_save feature_delete".split()
+        "name count seed_mode seed scope trace history cameras inherit features feature type units binding a b axis default low high choices feature_save feature_delete save".split()
     )
 
     def target(key):
@@ -252,10 +252,10 @@ def main():
             timeout=300,
         )
         batch_page()
+        target("advanced")
         textfield("name", "Chair spacing")
         textfield("count", "5")
-        target("cameras")
-        show(prefix + "cameras", "off")
+        list_("cameras", 3, "Disable video")
         list_("scope", 2, "Repetition 2")
         target("trace")
         list_("scope", 3, "Repetition 3")
@@ -324,6 +324,7 @@ def main():
         grab("batch-started")
     with app.launch():
         batch_page()
+        target("advanced")
         show(prefix + "summary", "5 repetitions")
         state = app.wait(
             lambda s: "cancelled"

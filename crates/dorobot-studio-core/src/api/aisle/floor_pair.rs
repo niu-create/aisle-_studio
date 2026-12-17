@@ -121,38 +121,37 @@ impl Workbench {
         parse(self.plan["task"].as_str()?).ok().flatten()
     }
 
-    // Also route already-saved table controllers. Older forms stored just
-    // the first object even when both placements were spelled out in full.
-    pub(super) fn run_floor_pair(
-        &mut self,
+    /// Single runs and batch trials use the same validated, fixed destinations.
+    /// Older table controllers stored just the first object in target_objects.
+    pub fn floor_pair_command(
+        plan: &Value,
         out: &Path,
         scene: Option<&Path>,
         controller: &Path,
-        status: &str,
-    ) -> io::Result<bool> {
-        let kind = self.plan["kind"].as_str().unwrap_or_default();
-        if self.robot != Robot::Nano || !matches!(kind, KIND | "table-transfer") {
-            return Ok(false);
+        digest: Option<&str>,
+        fps: u32,
+    ) -> io::Result<Option<Command>> {
+        let kind = plan["kind"].as_str().unwrap_or_default();
+        if !matches!(kind, KIND | "table-transfer") {
+            return Ok(None);
         }
-        let task = self.plan["task"].as_str().unwrap_or_default();
+        let task = plan["task"].as_str().unwrap_or_default();
         let Some(goals) = resolve(task, scene)? else {
             if kind == KIND {
                 return Err(io::Error::other(
                     "地面任务未绑定有效场景或落点，请重新生成控制器。",
                 ));
             }
-            return Ok(false);
+            return Ok(None);
         };
-        if kind == KIND && self.plan["goals_xy_m"] != json!(goals) {
+        if kind == KIND && plan["goals_xy_m"] != json!(goals) {
             return Err(io::Error::other(
                 "地面落点与任务指令不一致，请重新生成控制器。",
             ));
         }
         let studio = crate::runtime::root();
         let mut cmd = python_command(&studio)?;
-        let digest = self
-            .prepared_sha256
-            .as_deref()
+        let digest = digest
             .ok_or_else(|| io::Error::other("控制器缺少校验值"))?;
         cmd.arg(studio.join("tools/aisle_workbench/mobile_room/floor_pair.py"))
             .arg("--out")
@@ -168,14 +167,8 @@ impl Workbench {
             .arg("--goals")
             .arg(serde_json::to_string(&goals)?)
             .arg("--fps")
-            .arg(if self.record_video {
-                self.record_video_fps.to_string()
-            } else {
-                "0".into()
-            })
+            .arg(fps.to_string())
             .env("PYTHONIOENCODING", "utf-8");
-        fs::create_dir(out)?;
-        let log = fs::File::create(out.join("worker.log"))?;
         #[cfg(unix)]
         cmd.process_group(0);
         #[cfg(windows)]
@@ -183,6 +176,27 @@ impl Workbench {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
+        Ok(Some(cmd))
+    }
+
+    pub(super) fn run_floor_pair(
+        &mut self,
+        out: &Path,
+        scene: Option<&Path>,
+        controller: &Path,
+        status: &str,
+    ) -> io::Result<bool> {
+        if self.robot != Robot::Nano {
+            return Ok(false);
+        }
+        let Some(mut cmd) = Self::floor_pair_command(
+            &self.plan, out, scene, controller, self.prepared_sha256.as_deref(),
+            if self.record_video { self.record_video_fps } else { 0 },
+        )? else {
+            return Ok(false);
+        };
+        fs::create_dir(out)?;
+        let log = fs::File::create(out.join("worker.log"))?;
         let child = cmd
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
