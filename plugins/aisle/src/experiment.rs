@@ -1,4 +1,5 @@
 use dorobot_studio_core::{api::aisle::Workbench, runtime, survey::task::BoundTask};
+use dorobot_studio_core::i18n::{language_revision, tr, tr_list};
 use dorobot_studio_plugin::*;
 use serde_json::{json, Value};
 use std::{
@@ -8,6 +9,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+mod trial;
 mod preview;
 mod video;
 mod worker;
@@ -20,6 +22,8 @@ script_mod! {
     mod.widgets.ExperimentPaneBase = #(ExperimentPane::register_widget(vm))
     let Line=View{width:Fill height:Fit flow:Right spacing:5 align:Align{y:0.5}}
     let Text=Label{width:Fill max_lines:4}
+    let Heading=Label{width:Fill max_lines:1 draw_text +:{text_style:mod.widgets.ux.FONT_BOLD{font_size:13}}}
+    let Panel=mod.widgets.ux.Card{width:Fill height:Fill flow:Down padding:12 spacing:10 draw_bg +:{light:mod.widgets.ux.LIGHT border_radius:8.0}}
     let Field=TextInput{width:Fill height:32}
     let Tool=mod.widgets.ux.ToolButton{}
     let RowButton=mod.widgets.ux.ToolButton{
@@ -40,17 +44,27 @@ script_mod! {
         }}
     }
     mod.widgets.ExperimentPane=set_type_default() do mod.widgets.ExperimentPaneBase{
-        width:Fill height:Fill flow:Down spacing:7
-        exp_context := Text{}
-        Line{exp_configs := AisleChoice{width:Fill} exp_load := Tool{text:"Open configuration"} exp_save := Tool{text:"Save configuration"} exp_start := mod.widgets.ux.PrimaryButton{text:"Start batch"}}
-        View{width:Fill height:Fill flow:Right spacing:12
-            View{width:Fill height:Fill flow:Down spacing:6
-              Line{exp_history_title := Text{text:"Batch history"} exp_preview := Tool{text:"Preview layout"}}
+        width:Fill height:Fill flow:Down spacing:10 padding:Inset{left:10 right:10 top:8 bottom:6}
+        Line{spacing:8
+            exp_context := Heading{}
+            exp_show_task := Tool{text:"Task details"}
+            exp_preview := Tool{text:"Preview layout"}
+            exp_start := mod.widgets.ux.PrimaryButton{text:"Start batch"}
+        }
+        exp_task_wrap := ScrollYView{visible:false width:Fill height:84 flow:Down padding:6
+            exp_task_detail := Label{width:Fill max_lines:0}
+        }
+        View{width:Fill height:Fill flow:Right spacing:10
+            Panel{
+              Line{exp_history_title := Heading{text:"Batch history"} exp_refresh := Tool{text:"Refresh"}}
               exp_batch_history := View{width:Fill height:Fill flow:Down spacing:6
-                Line{exp_batches := AisleChoice{width:Fill} exp_refresh := Tool{text:"Refresh batches"}}
-                exp_summary := Text{text:"No batch selected"}
+                exp_batches := AisleChoice{visible:false width:Fill}
+                exp_summary := Text{visible:false}
                 View{width:Fill height:Fill flow:Overlay
-                    exp_rows := Label{width:Fill max_lines:0 text:"Start a batch to see its repetitions."}
+                    exp_empty := View{width:Fill height:Fill flow:Down spacing:9 align:Align{x:0.5 y:0.5}
+                        Label{width:Fit text:"No batches yet" draw_text +:{text_style:mod.widgets.ux.FONT_BOLD{font_size:15}}}
+                        exp_rows := Label{width:Fit max_lines:2 text:"Start a batch to see each trial here."}
+                    }
                     exp_row_list_wrap := View{visible:false width:Fill height:Fill
                         exp_row_list := PortalList{width:Fill height:Fill
                             TrialRow := View{width:Fill height:44 flow:Right spacing:8 align:Align{y:0.5} padding:Inset{top:3 bottom:3}
@@ -60,8 +74,8 @@ script_mod! {
                         }
                     }
                 }
-                Line{exp_prev := Tool{text:"Previous" a11y_name:"Previous trial"} exp_next := Tool{text:"Next" a11y_name:"Next trial"} exp_cancel := Tool{text:"Cancel trial"} exp_retry := Tool{text:"Retry" a11y_name:"Retry trial"}}
-                exp_detail := Text{}
+                exp_actions := Line{visible:false exp_prev := Tool{text:"Previous" a11y_name:"Previous trial"} exp_next := Tool{text:"Next" a11y_name:"Next trial"} exp_cancel := Tool{text:"Cancel trial"} exp_retry := Tool{text:"Retry" a11y_name:"Retry trial"}}
+                exp_detail := Text{visible:false}
               }
               exp_preview_panel := View{visible:false width:Fill height:Fill flow:Down spacing:5
                 exp_preview_status := Text{}
@@ -70,37 +84,71 @@ script_mod! {
                 Line{exp_preview_prev := Tool{text:"Previous layout"} exp_preview_next := Tool{text:"Next layout"}}
               }
             }
-            exp_form := ScrollYView{width:354 height:Fill flow:Down spacing:7 padding:Inset{bottom:16}
-                Label{text:"Run configuration"}
-                Line{Label{text:"Name"} exp_name := Field{empty_text:"Experiment name"}}
-                Line{Label{text:"Worker"} exp_worker := AisleChoice{width:Fill} exp_check_worker := Tool{text:"Check worker"}}
-                exp_worker_info := Text{}
-                Line{Label{text:"Repeats"} exp_count := Field{text:"4"} exp_seed_mode := AisleChoice{width:175}}
-                Line{Label{text:"Seeds"} exp_seed := Field{text:"42" empty_text:"Base seed or comma-separated seeds"}}
-                exp_areas := View{visible:false width:Fill height:Fit flow:Down spacing:5
-                    Text{text:"Scene start areas"}
-                    Line{exp_area := AisleChoice{width:Fill} exp_area_toggle := Tool{text:"Enable area"}}
+            Panel{width:350
+              Line{Heading{text:"Run configuration"} exp_advanced := Tool{text:"▸ Advanced settings"}}
+              exp_form := ScrollYView{width:Fill height:Fill flow:Down spacing:10 padding:Inset{right:5 bottom:16}
+                Line{Label{width:90 text:"Repeats"}
+                    exp_less := Tool{text:"−" a11y_name:"Decrease repetitions"}
+                    exp_count := Field{text:"4" empty_text:"1–10000"}
+                    exp_more := Tool{text:"+" a11y_name:"Increase repetitions"}
                 }
-                exp_rules := View{visible:false width:Fill height:Fit flow:Down spacing:5
-                    Text{text:"Scene experiment ranges"}
-                    Line{exp_rule := AisleChoice{width:Fill} exp_rule_toggle := Tool{text:"Enable range"}}
-                    exp_rule_info := Text{}
+                Line{Label{width:90 text:"3D video"} exp_cameras := AisleChoice{width:Fill}}
+                exp_limit_row := Line{visible:false
+                    exp_limit_label := Label{width:90 text:"Record first"}
+                    exp_video_limit := Field{width:Fill text:"3" empty_text:"1–10000"}
                 }
-                Line{Label{text:"3D video"} exp_cameras := AisleChoice{width:Fill} exp_video_limit := Field{visible:false width:68 text:"3" empty_text:"N"}}
-                exp_video_hint := Text{visible:false text:"Failed trials keep their video and do not count toward N. Later trials still run without video."}
-                Line{Text{text:"Recording channels"} exp_inherit := Tool{text:"Use batch defaults"}}
-                exp_scope := AisleChoice{width:Fill}
-                Line{exp_trace := Tool{text:"Robot trace · off"} exp_history := Tool{text:"Agent history · off"}}
-                Text{text:"Custom feature and runtime binding"}
-                exp_features := AisleChoice{width:Fill}
-                Line{Label{text:"Name"} exp_feature := Field{empty_text:"Parameter name"}}
-                Line{exp_type := AisleChoice{width:Fill} exp_units := Field{empty_text:"Units"}}
-                exp_binding := AisleChoice{width:Fill}
-                Line{exp_a := AisleChoice{width:Fill} exp_b := AisleChoice{width:Fill}}
-                Line{exp_axis := AisleChoice{width:90} exp_default := Field{empty_text:"Default"}}
-                Line{exp_low := Field{empty_text:"Minimum"} exp_high := Field{empty_text:"Maximum"}}
-                exp_choices := Field{empty_text:"Allowed enum values, comma separated"}
-                Line{exp_feature_save := Tool{text:"Apply feature"} exp_feature_delete := Tool{text:"Remove feature"}}
+                exp_video_hint := Text{visible:false text:"Failed recordings do not count toward the goal. Remaining trials run without video."}
+                exp_variation := mod.widgets.ux.Card{
+                    width:Fill height:Fit flow:Down padding:12 spacing:8
+                    draw_bg +:{light:mod.widgets.ux.LIGHT}
+                    exp_variation_title := Label{width:Fill max_lines:2 text:"Vary object orientation and position on each run"
+                        draw_text +:{text_style:mod.widgets.ux.FONT_BOLD{font_size:12}}
+                    }
+                    Line{
+                        Label{width:Fill text:"Item position"}
+                        exp_vary_position := Tool{width:72 text:"On" a11y_name:"Vary object position"}
+                        Label{width:62 margin:Inset{left:8} text:"±5 cm"}
+                    }
+                    Line{
+                        Label{width:Fill text:"Item orientation"}
+                        exp_vary_yaw := Tool{width:72 text:"On" a11y_name:"Vary object orientation"}
+                        Label{width:62 margin:Inset{left:8} text:"±15°"}
+                    }
+                }
+                exp_worker_hint := Text{visible:false text:"Check the selected worker in Advanced settings before starting."}
+                exp_options := View{visible:false width:Fill height:Fit flow:Down spacing:8
+                    Heading{text:"Saved settings"}
+                    exp_load_row := Line{visible:false exp_configs := AisleChoice{width:Fill} exp_load := Tool{text:"Open configuration"}}
+                    Line{Label{text:"Name"} exp_name := Field{empty_text:"Automatic"} exp_save := Tool{text:"Save configuration"}}
+                    Heading{text:"Compute and sampling"}
+                    Line{Label{text:"Worker"} exp_worker := AisleChoice{width:Fill} exp_check_worker := Tool{text:"Check worker"}}
+                    exp_worker_info := Text{}
+                    Line{Label{text:"Seed mode"} exp_seed_mode := AisleChoice{width:Fill}}
+                    Line{Label{text:"Seeds"} exp_seed := Field{text:"42" empty_text:"Base seed or comma-separated seeds"}}
+                    exp_areas := View{visible:false width:Fill height:Fit flow:Down spacing:5
+                        Text{text:"Scene start areas"}
+                        Line{exp_area := AisleChoice{width:Fill} exp_area_toggle := Tool{text:"Enable area"}}
+                    }
+                    exp_rules := View{visible:false width:Fill height:Fit flow:Down spacing:5
+                        Text{text:"Scene experiment ranges"}
+                        Line{exp_rule := AisleChoice{width:Fill} exp_rule_toggle := Tool{text:"Enable range"}}
+                        exp_rule_info := Text{}
+                    }
+                    Line{Heading{text:"Recording channels"} exp_inherit := Tool{text:"Use batch defaults"}}
+                    exp_scope := AisleChoice{width:Fill}
+                    Line{exp_trace := Tool{text:"Robot trace · off"} exp_history := Tool{text:"Agent history · off"}}
+                    Heading{text:"Custom feature and runtime binding"}
+                    exp_features := AisleChoice{width:Fill}
+                    Line{Label{text:"Name"} exp_feature := Field{empty_text:"Parameter name"}}
+                    Line{exp_type := AisleChoice{width:Fill} exp_units := Field{empty_text:"Units"}}
+                    exp_binding := AisleChoice{width:Fill}
+                    Line{exp_a := AisleChoice{width:Fill} exp_b := AisleChoice{width:Fill}}
+                    Line{exp_axis := AisleChoice{width:90} exp_default := Field{empty_text:"Default"}}
+                    Line{exp_low := Field{empty_text:"Minimum"} exp_high := Field{empty_text:"Maximum"}}
+                    exp_choices := Field{empty_text:"Allowed enum values, comma separated"}
+                    Line{exp_feature_save := Tool{text:"Apply feature"} exp_feature_delete := Tool{text:"Remove feature"}}
+                }
+              }
             }
         }
         exp_feedback := Text{}
@@ -112,6 +160,12 @@ pub struct ExperimentPane {
     view: View,
     #[rust]
     loaded: bool,
+    #[rust]
+    advanced: bool,
+    #[rust]
+    show_task: bool,
+    #[rust]
+    language_rev: u64,
     #[rust]
     controller: Option<PathBuf>,
     #[rust]
@@ -151,8 +205,17 @@ fn root() -> PathBuf {
 fn json_file(p: &Path) -> io::Result<Value> {
     serde_json::from_slice(&fs::read(p)?).map_err(io::Error::other)
 }
-fn names(values: &[&str]) -> Vec<String> {
-    values.iter().map(|s| s.to_string()).collect()
+// Keep the robot and compute node visible even if the scene has a long name.
+fn batch_title(robot: &str, worker: &str, scene: &str) -> String {
+    let name = scene.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = name.chars().take(32).collect();
+    let suffix = if short.len() < name.len() { "…" } else { "" };
+    format!("{robot}  ·  {worker}  ·  {short}{suffix}")
+}
+
+fn step_count(raw: &str, increase: bool) -> u32 {
+    let count = raw.trim().parse::<u32>().unwrap_or(4).clamp(1, 10_000);
+    if increase { (count + 1).min(10_000) } else { (count - 1).max(1) }
 }
 fn placement_labels(placements: &Value) -> Vec<String> {
     let mut values = Vec::new();
@@ -263,7 +326,7 @@ const BINDINGS: [&str; 5] = [
 
 impl ExperimentPane {
     fn note(&self, cx: &mut Cx, s: &str) {
-        self.view.label(cx, ids!(exp_feedback)).set_text(cx, s);
+        self.view.label(cx, ids!(exp_feedback)).set_text(cx, &tr(s));
     }
     fn field(&self, cx: &Cx, id: &[LiveId]) -> String {
         self.view.text_input(cx, id).text().trim().into()
@@ -292,27 +355,13 @@ impl ExperimentPane {
         if let Err(error) = self.load_workers(cx) {
             self.note(cx, &error);
         }
-        self.config = json!({"name":"Experiment batch","repeat_count":4,"base_seed":42,"seed_mode":"sequence","parameters":[],"recording":{"robot_trace":false,"agent_history":false},"overrides":{},"record_cameras":true});
-        for (id, labels) in [
-            (
-                ids!(exp_seed_mode) as &[LiveId],
-                names(&["Sequential seeds", "Explicit seed list", "Identical inputs"]),
-            ),
-            (ids!(exp_type), names(&TYPES)),
-            (
-                ids!(exp_binding),
-                names(&[
-                    "Pair spacing",
-                    "Object position",
-                    "Object yaw",
-                    "Object friction",
-                    "Ambient light",
-                ]),
-            ),
-            (ids!(exp_axis), names(&["X", "Y", "Z"])),
-        ] {
-            self.view.drop_down(cx, id).set_labels(cx, labels);
-        }
+        self.config = json!({
+            "name":"","repeat_count":4,"base_seed":42,"seed_mode":"sequence","parameters":[],
+            "object_variation":{"position":true,"yaw":true},
+            "recording":{"robot_trace":false,"agent_history":false},"overrides":{},"record_cameras":true
+        });
+        self.language_rev = language_revision();
+        self.localize_choices(cx);
         self.form(cx);
         if let Err(e) = self.archives(cx) {
             self.note(cx, &e.to_string());
@@ -323,6 +372,52 @@ impl ExperimentPane {
                 }
             }
         }
+    }
+
+    fn localize_choices(&self, cx: &mut Cx) {
+        for (id, labels) in [
+            (ids!(exp_seed_mode) as &[LiveId], tr_list(&["Sequential seeds", "Explicit seed list", "Identical inputs"])),
+            (ids!(exp_type), tr_list(&TYPES)),
+            (ids!(exp_binding), tr_list(&["Pair spacing", "Object position", "Object yaw", "Object friction", "Ambient light"])),
+            (ids!(exp_axis), tr_list(&["X", "Y", "Z"])),
+            (ids!(exp_cameras), tr_list(&video::CHOICES)),
+        ] {
+            let dropdown = self.view.drop_down(cx, id);
+            let index = dropdown.selected_item().min(labels.len() - 1);
+            dropdown.set_labels(cx, labels);
+            dropdown.set_selected_item(cx, index);
+        }
+    }
+
+    fn variation_buttons(&self, cx: &mut Cx) {
+        for (key, id) in [
+            ("position", ids!(exp_vary_position) as &[LiveId]),
+            ("yaw", ids!(exp_vary_yaw)),
+        ] {
+            // Presets saved before these switches were added keep their original layout.
+            let enabled = self.config["object_variation"][key] == true;
+            let on = if enabled { 1.0_f64 } else { 0.0 };
+            let mut btn = self.view.widget(cx, id);
+            btn.set_text(cx, &tr(if enabled { "On" } else { "Off" }));
+            script_apply_eval!(cx, btn, {draw_bg +: {on: #(on)} draw_text +: {on: #(on)}});
+        }
+    }
+
+    fn disclosure(&mut self, cx: &mut Cx) {
+        self.view.widget(cx, ids!(exp_options)).set_visible(cx, self.advanced);
+        self.view.button(cx, ids!(exp_advanced)).set_text(cx,
+            &tr(if self.advanced { "▾ Advanced settings" } else { "▸ Advanced settings" }));
+        self.view.widget(cx, ids!(exp_task_wrap)).set_visible(cx, self.show_task);
+        self.view.button(cx, ids!(exp_show_task)).set_text(cx,
+            &tr(if self.show_task { "Hide details" } else { "Task details" }));
+        self.view.redraw(cx);
+    }
+
+    fn set_advanced(&mut self, cx: &mut Cx, open: bool) {
+        self.advanced = open;
+        self.view.view(cx, ids!(exp_form)).set_scroll_pos(cx, dvec2(0., 0.));
+        self.disclosure(cx);
+        self.rows(cx);
     }
     fn resume_unfinished(&mut self, folder: &Path) -> Result<(), String> {
         let job = json_file(&folder.join("batch.json")).map_err(|e| e.to_string())?;
@@ -353,10 +448,24 @@ impl ExperimentPane {
         self.robot_urdf = Some(w.robot.model());
         self.compliant = w.compliant;
         self.initialize(cx);
+        if self.language_rev != language_revision() {
+            self.language_rev = language_revision();
+            self.localize_choices(cx);
+            self.variation_buttons(cx);
+            self.show_video_limit(cx, self.sel(cx, ids!(exp_cameras)));
+            self.scopes(cx);
+            self.feature_names(cx);
+            self.show_worker_choice(cx);
+            self.channels(cx);
+            self.rows(cx);
+            self.disclosure(cx);
+        }
         if self.controller != w.prepared
             || self.controller_sha != w.prepared_digest().unwrap_or_default()
         {
             self.close_preview(cx);
+            self.show_task = false;
+            self.disclosure(cx);
             self.controller = w.prepared.clone();
             self.controller_sha = w.prepared_digest().unwrap_or_default().to_string();
             self.task = self
@@ -405,37 +514,33 @@ impl ExperimentPane {
             }
         }
         self.update_worker(cx);
-        let text = if let Some(t) = &self.task {
-            // A native controller is a joint plan: name its target, as for an unbound controller.
-            let ctrl = self.controller.as_ref().and_then(|p| json_file(p).ok()).unwrap_or_default();
-            let target = match (ctrl["joint"].as_str(), ctrl["delta_rad"].as_f64()) {
-                (Some(joint), Some(delta)) => format!("{joint} ({delta:+.2} rad)   /   "),
-                _ => String::new(),
-            };
-            format!(
-                "{} · scene v{}   /   {}   /   {target}{}   /   controller {}   /   {}",
-                t.scene.name,
-                t.scene.revision,
-                t.robot,
-                t.instruction,
-                self.controller_sha.get(..10).unwrap_or(""),
-                self.worker_alias()
-            )
-        } else if let Some(ctrl_path) = &self.controller {
-            let ctrl = json_file(ctrl_path).unwrap_or_default();
-            let robot = ctrl["robot"].as_str().unwrap_or(self.robot_name.as_str());
-            let joint = ctrl["joint"].as_str().unwrap_or("left_j2_pitch");
-            let delta = ctrl["delta_rad"].as_f64().unwrap_or(0.1);
-            format!(
-                "Active workspace   /   {robot}   /   {joint} ({delta:+.2} rad)   /   controller {}   /   {}",
-                self.controller_sha.get(..10).unwrap_or(""),
-                self.worker_alias()
-            )
+        self.view.widget(cx, ids!(exp_worker_hint)).set_visible(
+            cx, !self.advanced && self.worker_alias() != "local" && !self.workers.ready,
+        );
+        let has_runnable = self.controller.is_some();
+        let worker = if self.worker_alias() == "local" {
+            tr("This computer")
         } else {
-            "Prepare a controller in Task first".into()
+            self.worker_alias().to_owned()
         };
-        let has_runnable = self.task.is_some() || self.controller.is_some();
-        self.view.label(cx, ids!(exp_context)).set_text(cx, &text);
+        let title = if has_runnable {
+            let scene = self.task.as_ref().map(|t| t.scene.name.clone())
+                .unwrap_or_else(|| tr("Active workspace"));
+            batch_title(&self.robot_name, &worker, &scene)
+        } else {
+            tr("Prepare a controller in Task first")
+        };
+        self.view.label(cx, ids!(exp_context)).set_text(cx, &title);
+        self.view.widget(cx, ids!(exp_show_task)).set_visible(cx, has_runnable);
+        if self.show_task {
+            let instruction = self.task.as_ref().map(|t| t.instruction.as_str())
+                .or_else(|| w.plan["task"].as_str()).unwrap_or_default();
+            let revision = self.task.as_ref().map(|t| format!("{} · v{}  ·  ", t.scene.name, t.scene.revision))
+                .unwrap_or_default();
+            let digest = self.controller_sha.get(..10).unwrap_or("");
+            let detail = format!("{revision}{} {digest}\n{instruction}", tr("Controller"));
+            self.view.label(cx, ids!(exp_task_detail)).set_text(cx, &detail);
+        }
         dorobot_studio_core::ui::frame::set_button_enabled(
             cx,
             &self.view.widget(cx, ids!(exp_start)),
@@ -473,6 +578,7 @@ impl ExperimentPane {
     }
     fn form(&self, cx: &mut Cx) {
         let cfg = &self.config;
+        self.variation_buttons(cx);
         self.show_worker_choice(cx);
         self.set(cx, ids!(exp_name), cfg["name"].as_str().unwrap_or(""));
         self.set(cx, ids!(exp_count), &cfg["repeat_count"].to_string());
@@ -497,7 +603,6 @@ impl ExperimentPane {
         self.set(cx, ids!(exp_seed), &seed);
         let (choice, limit) = video::form(cfg);
         let videos = self.view.drop_down(cx, ids!(exp_cameras));
-        videos.set_labels(cx, dorobot_studio_core::i18n::tr_list(&video::CHOICES));
         videos.set_selected_item(cx, choice);
         self.set(cx, ids!(exp_video_limit), &limit.to_string());
         self.show_video_limit(cx, choice);
@@ -600,12 +705,12 @@ impl ExperimentPane {
             .parse::<usize>()
             .unwrap_or(0)
             .min(10000);
-        self.view.drop_down(cx, ids!(exp_scope)).set_labels(
-            cx,
-            std::iter::once("Batch defaults".into())
-                .chain((1..=count).map(|i| format!("Repetition {i}")))
-                .collect(),
-        );
+        let dd = self.view.drop_down(cx, ids!(exp_scope));
+        let index = dd.selected_item().min(count);
+        let label = tr("Repetition");
+        dd.set_labels(cx, std::iter::once(tr("Batch defaults"))
+            .chain((1..=count).map(|i| format!("{label} {i}"))).collect());
+        dd.set_selected_item(cx, index);
     }
     fn channels(&self, cx: &mut Cx) {
         let i = self.sel(cx, ids!(exp_scope)).to_string();
@@ -619,15 +724,28 @@ impl ExperimentPane {
                 .unwrap_or(false);
             self.view
                 .button(cx, id)
-                .set_text(cx, &format!("{label} · {}", if v { "on" } else { "off" }));
+                .set_text(cx, &tr(&format!("{label} · {}", if v { "on" } else { "off" })));
         }
     }
     fn show_video_limit(&self, cx: &mut Cx, choice: usize) {
-        self.view.widget(cx, ids!(exp_video_limit)).set_visible(cx, matches!(choice, video::FIRST | video::SUCCESS));
+        self.view.widget(cx, ids!(exp_limit_row)).set_visible(cx, matches!(choice, video::FIRST | video::SUCCESS));
+        self.view.label(cx, ids!(exp_limit_label)).set_text(cx,
+            &tr(if choice == video::SUCCESS { "Success quota" } else { "Record first" }));
         self.view.widget(cx, ids!(exp_video_hint)).set_visible(cx, choice == video::SUCCESS);
     }
+    // A preset quota of 3 should also work when the user only wants 1 or 2 trials.
+    fn fit_video_limit(&self, cx: &mut Cx) {
+        if let (Ok(count), Ok(limit)) = (
+            self.field(cx, ids!(exp_count)).parse::<u64>(),
+            self.field(cx, ids!(exp_video_limit)).parse::<u64>(),
+        ) {
+            if count > 0 && limit > count {
+                self.set(cx, ids!(exp_video_limit), &count.to_string());
+            }
+        }
+    }
     fn feature_names(&self, cx: &mut Cx) {
-        let items = std::iter::once("New feature".to_string())
+        let items: Vec<String> = std::iter::once(tr("New feature"))
             .chain(
                 self.config["parameters"]
                     .as_array()
@@ -636,17 +754,18 @@ impl ExperimentPane {
                     .filter_map(|v| v["name"].as_str().map(String::from)),
             )
             .collect();
-        self.view
-            .drop_down(cx, ids!(exp_features))
-            .set_labels(cx, items);
+        let dd = self.view.drop_down(cx, ids!(exp_features));
+        let index = dd.selected_item().min(items.len() - 1);
+        dd.set_labels(cx, items);
+        dd.set_selected_item(cx, index);
     }
     fn config_input(&self, cx: &Cx) -> Result<Value, String> {
         let mut cfg = self.config.clone();
         let name = self.field(cx, ids!(exp_name));
-        if name.is_empty() {
-            return Err("Name the experiment".into());
-        }
-        cfg["name"] = name.into();
+        cfg["name"] = if name.is_empty() {
+            self.task.as_ref().map(|t| t.scene.name.clone()).filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| tr("Experiment batch"))
+        } else { name }.into();
         let count = self
             .field(cx, ids!(exp_count))
             .parse::<u64>()
@@ -660,7 +779,7 @@ impl ExperimentPane {
         let raw = self.field(cx, ids!(exp_seed));
         if mode == "explicit" {
             let seeds = raw
-                .split([',', ' '])
+                .split([',', '，', ' '])
                 .filter(|v| !v.is_empty())
                 .map(str::parse::<u32>)
                 .collect::<Result<Vec<_>, _>>()
@@ -694,8 +813,9 @@ impl ExperimentPane {
             .filter(|p| p.extension().is_some_and(|x| x == "json"))
             .collect();
         let configs_dd = self.view.drop_down(cx, ids!(exp_configs));
+        self.view.widget(cx, ids!(exp_load_row)).set_visible(cx, !self.configs.is_empty());
         if self.configs.is_empty() {
-            configs_dd.set_labels(cx, vec!["No saved configurations".into()]);
+            configs_dd.set_labels(cx, vec![tr("No saved configurations")]);
             configs_dd.set_selected_item(cx, 0);
             configs_dd.set_disabled(cx, true);
         } else {
@@ -724,8 +844,9 @@ impl ExperimentPane {
                 .unwrap_or_default()
         });
         let batches_dd = self.view.drop_down(cx, ids!(exp_batches));
+        self.view.widget(cx, ids!(exp_batches)).set_visible(cx, !self.batches.is_empty());
         if self.batches.is_empty() {
-            batches_dd.set_labels(cx, vec!["No batches yet".into()]);
+            batches_dd.set_labels(cx, vec![tr("No batches yet")]);
             batches_dd.set_selected_item(cx, 0);
             batches_dd.set_disabled(cx, true);
         } else {
@@ -749,8 +870,11 @@ impl ExperimentPane {
             );
             batches_dd.set_disabled(cx, false);
         }
-        if self.batch.is_none() {
+        if self.batch.as_ref().is_none_or(|batch| !self.batches.contains(batch)) {
             self.batch = self.batches.last().cloned();
+            self.job = Value::Null;
+            self.selected = 0;
+            self.rows(cx);
         }
         if let Some(i) = self
             .batches
@@ -777,16 +901,15 @@ impl ExperimentPane {
     }
     fn rows(&mut self, cx: &mut Cx) {
         let rows = self.job["repetitions"].as_array().map(Vec::as_slice).unwrap_or_default();
-        self.view
-            .widget(cx, ids!(exp_row_list_wrap))
-            .set_visible(cx, !rows.is_empty());
-        self.view
-            .widget(cx, ids!(exp_rows))
-            .set_visible(cx, rows.is_empty());
+        self.view.widget(cx, ids!(exp_empty)).set_visible(cx, rows.is_empty());
+        for id in [ids!(exp_row_list_wrap) as &[LiveId], ids!(exp_summary), ids!(exp_actions)] {
+            self.view.widget(cx, id).set_visible(cx, !rows.is_empty());
+        }
         if rows.is_empty() {
+            self.view.widget(cx, ids!(exp_detail)).set_visible(cx, false);
             self.view
                 .label(cx, ids!(exp_rows))
-                .set_text(cx, "Start a batch to see its repetitions.");
+                .set_text(cx, &tr("Start a batch to see each trial here."));
             return;
         }
         self.selected = self.selected.min(rows.len().saturating_sub(1));
@@ -803,9 +926,10 @@ impl ExperimentPane {
         self.view.label(cx, ids!(exp_summary)).set_text(
             cx,
             &format!(
-                "{}   ·   {} repetitions{}",
+                "{}   ·   {} {}{}",
                 self.job["configuration"]["name"].as_str().unwrap_or(""),
                 rows.len(),
+                tr("repetitions"),
                 video::progress(&self.job)
             ),
         );
@@ -836,18 +960,21 @@ impl ExperimentPane {
             .chain(placement_labels(&selected["placements"]))
             .collect::<Vec<_>>()
             .join(" · ");
-        self.view.label(cx, ids!(exp_detail)).set_text(
-            cx,
-            &format!(
-                "Trial {} · {} · {}\n{sampled}\n{}",
-                selected["run_id"].as_str().unwrap_or(""),
-                selected["status"].as_str().unwrap_or(""),
-                self.job["configuration"]["worker"]
-                    .as_str()
-                    .unwrap_or("local"),
-                selected["reason"].as_str().unwrap_or("")
-            ),
-        );
+        let mut detail = Vec::new();
+        if let Some(reason) = selected["reason"].as_str().filter(|s| !s.is_empty()) {
+            detail.push(tr(reason));
+        }
+        if self.advanced {
+            let node = self.job["configuration"]["worker"].as_str().unwrap_or("local");
+            let worker = if node == "local" { tr("This computer") } else { node.to_owned() };
+            detail.push(format!("{} · {} · {} {}",
+                selected["run_id"].as_str().unwrap_or(""), worker, tr("Seeds"), selected["seed"]));
+            if !sampled.is_empty() {
+                detail.push(sampled);
+            }
+        }
+        self.view.label(cx, ids!(exp_detail)).set_text(cx, &detail.join("\n"));
+        self.view.widget(cx, ids!(exp_detail)).set_visible(cx, !detail.is_empty());
         let active = matches!(selected["status"].as_str(), Some("planned" | "running"));
         self.view
             .button(cx, ids!(exp_cancel))
@@ -1211,7 +1338,7 @@ impl ExperimentPane {
                                     std::thread::sleep(Duration::from_millis(100));
                                 }
                             });
-                            let sim = dorobot_nexus_native::run_native_simulation(&req);
+                            let sim = trial::run(&req, doc["controller_sha256"].as_str());
                             finished.store(true, std::sync::atomic::Ordering::Release);
                             sim
                         });
@@ -1221,7 +1348,6 @@ impl ExperimentPane {
                         let finished = sim.is_ok();
                         match sim {
                             Ok(outcome) => {
-                                let err_rad = outcome.measured_delta - outcome.requested_delta;
                                 doc["repetitions"][idx]["status"] = if outcome.task_success {
                                     json!("completed")
                                 } else {
@@ -1229,14 +1355,7 @@ impl ExperimentPane {
                                 };
                                 doc["repetitions"][idx]["task_success"] = json!(outcome.task_success);
                                 doc["repetitions"][idx]["backend"] = json!(outcome.backend);
-                                doc["repetitions"][idx]["reason"] = json!(format!(
-                                    "{} · measured {:+.4} rad (err {:+.4} rad, {} steps, {})",
-                                    if outcome.task_success { "Passed" } else { "Failed" },
-                                    outcome.measured_delta,
-                                    err_rad,
-                                    outcome.steps,
-                                    outcome.backend
-                                ));
+                                doc["repetitions"][idx]["reason"] = json!(outcome.reason);
                             }
                             Err(err) if err.kind() == io::ErrorKind::Interrupted => {
                                 // Stopped part-way: the trial has no outcome and no result file.
@@ -1298,6 +1417,42 @@ impl ExperimentPane {
             ($id:expr) => {
                 self.view.button(cx, $id).clicked(a)
             };
+        }
+        for (key, id) in [
+            ("position", ids!(exp_vary_position) as &[LiveId]),
+            ("yaw", ids!(exp_vary_yaw)),
+        ] {
+            if clicked!(id) {
+                let cfg = &mut self.config["object_variation"];
+                if !cfg.is_object() {
+                    *cfg = json!({"position":false,"yaw":false});
+                }
+                cfg[key] = json!(cfg[key] != true);
+                self.variation_buttons(cx);
+                self.view.redraw(cx);
+                if self.preview.repetition > 0 {
+                    self.request_preview(cx, self.preview.repetition)?;
+                }
+                return Ok(());
+            }
+        }
+        if clicked!(ids!(exp_advanced)) {
+            self.set_advanced(cx, !self.advanced);
+            return Ok(());
+        }
+        if clicked!(ids!(exp_show_task)) {
+            self.show_task = !self.show_task;
+            self.disclosure(cx);
+            return Ok(());
+        }
+        if clicked!(ids!(exp_less)) || clicked!(ids!(exp_more)) {
+            let count = step_count(&self.field(cx, ids!(exp_count)), clicked!(ids!(exp_more)));
+            self.set(cx, ids!(exp_count), &count.to_string());
+            self.fit_video_limit(cx);
+            self.close_preview(cx);
+            self.scopes(cx);
+            self.channels(cx);
+            return Ok(());
         }
         if let Some(i) = self.view.drop_down(cx, ids!(exp_worker)).selected(a) {
             if let Some(alias) = self.workers.aliases.get(i) {
@@ -1403,6 +1558,7 @@ impl ExperimentPane {
             .is_some()
         {
             self.scopes(cx);
+            self.channels(cx);
         }
         if self
             .view
@@ -1454,6 +1610,9 @@ impl ExperimentPane {
             return Ok(());
         }
         if let Some(choice) = self.view.drop_down(cx, ids!(exp_cameras)).selected(a) {
+            if matches!(choice, video::FIRST | video::SUCCESS) {
+                self.fit_video_limit(cx);
+            }
             self.show_video_limit(cx, choice);
             self.view.redraw(cx);
             return Ok(());
@@ -1708,6 +1867,9 @@ impl Widget for ExperimentPane {
         }
         let actions = cx.capture_actions(|cx| self.view.handle_event(cx, event, scope));
         if let Err(e) = self.actions(cx, &actions) {
+            if matches!(e.as_str(), "Enter one seed per repetition" | "Enter unsigned 32-bit seeds" | "Enter an unsigned 32-bit base seed") && !self.advanced {
+                self.set_advanced(cx, true);
+            }
             self.note(cx, &e);
         }
     }
@@ -1723,20 +1885,26 @@ impl Widget for ExperimentPane {
                     let Some(r) = rows.get(item_id) else { continue };
                     let row = list.item(cx, item_id, id!(TrialRow));
                     let on = if item_id == self.selected { 1.0 } else { 0.0 };
-                    let trace = if r["recording"]["robot_trace"] == true { "on" } else { "off" };
-                    let hist = if r["recording"]["agent_history"] == true { "on" } else { "off" };
-                    let label = format!(
-                        "#{}   ·   Seed {}{}   ·   Trace {}   ·   History {}",
-                        r["repetition"], r["seed"], video::indicator(r), trace, hist
-                    );
+                    let mut label = format!("{} {}{}", tr("Repetition"), r["repetition"], video::indicator(r));
+                    if self.advanced {
+                        for (key, caption) in [("robot_trace", "Robot trace"), ("agent_history", "Agent history")] {
+                            let mode = if r["recording"][key] == true { "on" } else { "off" };
+                            label.push_str("   ·   ");
+                            label.push_str(&tr(&format!("{caption} · {mode}")));
+                        }
+                    }
                     let light = dorobot_studio_core::ui::frame::light_mode();
                     let mut btn = row.widget(cx, ids!(row_btn));
                     btn.set_text(cx, &label);
                     script_apply_eval!(cx, btn, {draw_bg +: {on: #(on) light: #(light)} draw_text +: {on: #(on) light: #(light)}});
-                    let status = r["status"].as_str().unwrap_or("planned");
+                    let status = match (r["status"].as_str(), r["outcome"]["passed"].as_bool()) {
+                        (Some("completed"), Some(true)) => "Passed",
+                        (Some("completed"), Some(false)) => "Failed",
+                        (status, _) => status.unwrap_or("planned"),
+                    };
                     let tone: f64 = match status {
-                        "completed" => 1.0,
-                        "failed" => 2.0,
+                        "completed" | "Passed" => 1.0,
+                        "failed" | "Failed" => 2.0,
                         "running" => 3.0,
                         "cancelled" => 4.0,
                         _ => 0.0,
@@ -1759,6 +1927,22 @@ impl Widget for ExperimentPane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_batch_heading_keeps_worker_and_scene_on_one_line() {
+        let title = batch_title("Nano", "local", &"房间\n".repeat(40));
+        assert!(title.starts_with("Nano  ·  local  ·  房间 房间"));
+        assert!(!title.contains('\n'));
+        assert!(title.ends_with('…'));
+    }
+
+    #[test]
+    fn repeat_buttons_follow_the_batch_limits() {
+        assert_eq!(step_count(" 4 ", true), 5);
+        assert_eq!(step_count("1", false), 1);
+        assert_eq!(step_count("10000", true), 10000);
+        assert_eq!(step_count("", false), 3);
+    }
 
     #[test]
     fn a_sampled_value_the_simulation_did_not_apply_is_marked_in_the_trial_detail() {

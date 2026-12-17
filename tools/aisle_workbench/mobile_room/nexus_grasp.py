@@ -196,6 +196,7 @@ def simulate(
     pressure=0.00052,
     planned=None,
     fixed_floor=False,
+    trace=None,
 ):
     n = 1 if single or rod else 2
     is_bin = bin_steps is not None or rod
@@ -243,7 +244,8 @@ def simulate(
         rolls.append(roll)
         poses.append(posture(arm, 0.5, -0.28, roll) if mobile else parked(arm))
         along_y = rod or (not dual and obj.size[1] < obj.size[0])
-        axis = rot(obj.yaw)[:, int(along_y)]
+        # The floor planner keeps the pads world-aligned as both free blocks rotate.
+        axis = rot(0.0 if fixed_floor else obj.yaw)[:, int(along_y)]
         dirs.append(np.r_[axis, 0.0])
         widths.append(int(along_y))
         gaps.append(0.074)
@@ -562,6 +564,14 @@ def simulate(
                 flush=True,
             )
         last = phase
+        if trace is not None:
+            # The servo path interpolates each 50 Hz command over ten 2 ms ticks.
+            previous = commands[i // 10 - 1] if i >= 10 else initial_cmd
+            u = (i % 10 + 1) / 10
+            interpolated = (1 - u) * np.asarray(previous[5]) + u * np.asarray(q)
+            trace.write(json.dumps(dict(physics_step=i + 1, target_joint=NAMES[1], joints=NAMES,
+                                        positions_rad=interpolated.tolist(), commanded=q),
+                                   allow_nan=False) + "\n")
         if i % 10 == 0:
             # Record the kinematic interpolation at this physics tick (2 ms).
             prev_cmd = commands[i // 10 - 1] if i else initial_cmd

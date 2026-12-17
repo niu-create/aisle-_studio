@@ -300,6 +300,9 @@ impl Replay {
         let frame = root.join(format!("{frame_idx:04}.png"));
         let frame = if frame.is_file() {
             frame
+        } else if camera == "operator" && root.join(format!("{frame_idx:05}.jpg")).is_file() {
+            // The Nano floor contact simulator uses the Studio replay JPEG sequence.
+            root.join(format!("{frame_idx:05}.jpg"))
         } else {
             // The native engine numbers its frames with six digits.
             root.join(format!("{frame_idx:06}.png"))
@@ -430,6 +433,9 @@ mod tests {
         assert_eq!(clip.rgb(1, "operator").unwrap().get_pixel(0, 0).0, [1, 0, 0]);
         assert_eq!(clip.trace_at(6).unwrap().unwrap()["physics_step"], 6);
         assert!(clip.trace_at(7).unwrap().is_none());
+        fs::remove_file(trial.join("camera/000001.png")).unwrap();
+        image::RgbImage::new(12, 6).save(trial.join("camera/00001.jpg")).unwrap();
+        assert_eq!(clip.rgb(1, "operator").unwrap().dimensions(), (12, 6));
 
         // A trial that has not run yet opens empty instead of failing the page.
         let waiting = Replay::open(find("Unbound")).expect("a planned trial opens");

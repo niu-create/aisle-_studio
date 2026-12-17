@@ -25,6 +25,7 @@ pub mod pickup;
 mod renderer;
 pub mod sim_server;
 pub mod trainers;
+mod variation;
 pub mod vision;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1232,6 +1233,10 @@ pub fn sample_trial_layout(task: Option<&Value>, configuration: &Value, seed: u6
         if pending.len() == before {
             return Err("Start-area supports form a cycle".into());
         }
+    }
+
+    if let Some(task) = task {
+        variation::apply(task, &mut scene, &configuration["object_variation"], seed, &claimed, &placements, &mut values);
     }
 
     Ok(json!({

@@ -123,8 +123,9 @@ def main():
         )
         click("tabs.plugin_tab_aisle_run")
         click("aisle_run.experiment_mode")
+        click(run + "advanced")
         field(run + "count", 2, form)
-        click(run + "cameras", form)
+        choose(run + "cameras", 3, form)
         click(run + "preview")
         show(run + "preview_status", "Seed 42")
         assert "Landing area" not in app.control(run + "preview_values")["text"]
@@ -168,6 +169,7 @@ def main():
         app.select_robot("g1")
         click("tabs.plugin_tab_aisle_run")
         click("aisle_run.experiment_mode")
+        click(run + "advanced")
         show(run + "detail", "Red cube on floor")
         click(run + "preview")
         show(run + "preview_status", previews[0])

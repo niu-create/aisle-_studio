@@ -22,6 +22,7 @@ pub(super) struct LayoutPreview {
 
 impl ExperimentPane {
     fn show_preview(&self, cx: &mut Cx, open: bool) {
+        self.view.widget(cx, ids!(exp_refresh)).set_visible(cx, !open);
         self.view
             .widget(cx, ids!(exp_batch_history))
             .set_visible(cx, !open);

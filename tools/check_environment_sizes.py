@@ -55,9 +55,11 @@ def main():
             args.experiment_session,
             ["tabs.plugin_tab_aisle_run", "aisle_run.experiment_mode"],
             [
-                "aisle_run.experiment_pane.exp_save",
+                "aisle_run.experiment_pane.exp_count",
+                "aisle_run.experiment_pane.exp_cameras",
                 "aisle_run.experiment_pane.exp_start",
-                "aisle_run.experiment_pane.exp_next",
+                "aisle_run.experiment_pane.exp_preview",
+                "aisle_run.experiment_pane.exp_advanced",
             ],
         ),
         (

@@ -64,6 +64,11 @@ impl ExperimentPane {
                 labels.len() - 1
             });
         let selector = self.view.drop_down(cx, ids!(exp_worker));
+        for alias in &mut labels {
+            if alias == "local" {
+                *alias = tr("This computer");
+            }
+        }
         selector.set_labels(cx, labels);
         selector.set_selected_item(cx, index);
     }
@@ -79,7 +84,7 @@ impl ExperimentPane {
             self.workers.ready = alias == "local";
             self.workers.identity.clear();
             if self.workers.ready {
-                info.set_text(cx, "Local Nexus simulation");
+                info.set_text(cx, &tr("Local Nexus simulation"));
             } else if let Some(path) = &self.controller {
                 match self.command() {
                     Ok(mut cmd) => {

@@ -239,7 +239,8 @@ def draw_run(out, folder, boxes, rows, *, fps=20, on_frame=None, target_labels=N
             # Match the fixed pad axes per arm in nexus_grasp.simulate.
             b = boxes[j]
             along_y = rod or (not dual and b.size[1] < b.size[0])
-            orientation = Rotation.from_euler("z", b.yaw + along_y * np.pi / 2).as_matrix()
+            pad_yaw = 0.0 if target_labels else b.yaw
+            orientation = Rotation.from_euler("z", pad_yaw + along_y * np.pi / 2).as_matrix()
             for sign in (-1, 1):
                 pos = point + sign * orientation[:, 0] * (row["gap_m"][j] + 0.008) / 2
                 box(

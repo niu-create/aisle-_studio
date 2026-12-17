@@ -5,11 +5,16 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from nano_grasp_scene import FLOOR_Z
+from navigation import rot
 
 
 TOLERANCE = 0.030
 MAX_ATTEMPTS = 3
 LABELS = ("白色方块", "黑块")
+
+
+def half_extent(box):
+    return abs(rot(box.yaw)) @ (box.size[:2] / 2)
 
 
 def _vertical(arm, local, z):
@@ -51,12 +56,12 @@ def _plans(arm, boxes, positions, base, k, goal, rotation):
     target = positions[k]
     # Only existing room bodies and measured object positions participate.
     bounds = [
-        (pos[:2], box.size[:2] / 2 + 0.192)
+        (pos[:2], half_extent(box) + 0.192)
         for pos, box in zip(positions, boxes)
         if pos[2] - box.size[2] / 2 <= FLOOR_Z + 0.212
     ]
     entry = np.array([base[0] + 0.61, base[1]]) if base[0] < -1.45 else base
-    for x, y in (
+    candidates = [
         (0.11, -0.36),
         (0.10, -0.33),
         (0.11, -0.257),
@@ -64,10 +69,17 @@ def _plans(arm, boxes, positions, base, k, goal, rotation):
         (0.115, -0.261),
         (0.09, -0.37),
         (0.12, -0.39),
-    ):
-        local = np.array([x, y])
+    ]
+    offsets = [(np.array(xy), np.array(xy)) for xy in candidates]
+    if k and not np.array_equal(boxes[k].center[:2], boxes[2].center[:2]):
+        # Keep the base in the aisle between the stand and the platform. Reach
+        # across the sampled offset with the arm, then return to the nominal
+        # reach while carrying, without moving the requested drop point.
+        shift = rotation.T @ np.array([target[0] - boxes[2].center[0], 0.0])
+        offsets += [(xy + shift, xy) for _, xy in offsets[2:5]]
+    for local, release in offsets:
         dock = target[:2] - rotation @ local
-        drop = goal - rotation @ local
+        drop = goal - rotation @ release
         route = (base, entry, dock, drop)
         if any(_blocked(a, b, c, half) for a, b in zip(route, route[1:]) for c, half in bounds):
             continue
@@ -76,17 +88,18 @@ def _plans(arm, boxes, positions, base, k, goal, rotation):
         try:
             high = _vertical(arm, local, height)
 
-            def line(z):
-                return [_vertical(arm, local, h) for h in np.linspace(height, z, 13)[1:]]
+            def line(reach, z):
+                return [_vertical(arm, reach, h) for h in np.linspace(height, z, 13)[1:]]
 
-            down, lower = line(target[2]), line(land)
+            down, lower = line(local, target[2]), line(release, land)
+            above_goal = high if np.array_equal(local, release) else _vertical(arm, release, height)
         except ValueError:
             continue
-        yield local, route, high, down, lower
+        yield local, route, high, down, lower, above_goal
 
 
 def _move_pair_stage(move, k, plan, close, attempt):
-    _, (base, entry, dock, drop), high, down, lower = plan
+    _, (base, entry, dock, drop), high, down, lower, above_goal = plan
     opened = -0.28
     grip, width = close[k]
     if not np.array_equal(base, entry):
@@ -102,11 +115,11 @@ def _move_pair_stage(move, k, plan, close, attempt):
     move(k, "close", 0.83, q=np.r_[down[-1], grip], gap=width)
     line("lift", down[-2::-1] + [high], grip)
     move(k, "hold", 0.85)
-    move(k, "carry", end=drop)
+    move(k, "carry", end=drop, q=np.r_[above_goal, grip])
     move(k, "stop", 0.42)
     line("lower", lower, grip)
     move(k, "open", 0.83, q=np.r_[lower[-1], opened], gap=0.074)
-    line("retreat", lower[-2::-1] + [high], opened)
+    line("retreat", lower[-2::-1] + [above_goal], opened)
     move(k, "settle", 1.6)
 
 
@@ -164,8 +177,8 @@ def _verify(k, attempt, frames, commands, bodies, step_s, goals):
 def run_floor_pair(
     arm, boxes, goals, rotation, close, move, commands, evaluate, current_base, bodies, step_s
 ):
-    if any(box.yaw for box in boxes):
-        raise ValueError("垂直抓放仅支持未旋转的方块房间")
+    if any(box.yaw for box in boxes[2:]):
+        raise ValueError("双块定点抓放仅支持旋转白块和黑块")
     records = []
     results = dict(attempts=records, verification={})
     frames = []

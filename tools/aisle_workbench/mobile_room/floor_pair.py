@@ -1,7 +1,9 @@
 """Studio worker for sequential, world-frame Nano floor placement (simulation only)."""
 import argparse
+from copy import deepcopy
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 import traceback
@@ -24,9 +26,64 @@ def load_input(path, digest):
     return data, json.loads(data)
 
 
+def _same_json(left, right):
+    # A serde_json round trip can change the last bit of a measured float.
+    if type(left) in (int, float) and type(right) in (int, float):
+        return math.isclose(left, right, rel_tol=0, abs_tol=1e-12)
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same_json(left[k], right[k]) for k in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_same_json(a, b) for a, b in zip(left, right))
+    return left == right
+
+
+def _sampled_layout(doc, boxes, path):
+    """Validate a batch overlay against the pinned task before simulating it."""
+    import numpy as np
+    from floor_path import LABELS, half_extent
+    from navigation import rot
+
+    raw = path.read_bytes()
+    sample = json.loads(raw)
+    scene = deepcopy(doc["scene"])
+    seed = sample["seed"]
+    if type(seed) is not int or not 0 <= seed < 2**64:
+        raise ValueError("无效的批次随机种子。")
+    if sample["materials"] != {} or not _same_json(sample["assets"], doc["assets"]):
+        raise ValueError("双块实验不允许更改材质或资产。")
+    poses = {}
+    for item, trial in zip(scene["instances"], sample["scene"]["instances"]):
+        name = item["name"]
+        if name not in LABELS:
+            continue
+        pos, yaw = trial["position_m"], trial["yaw_deg"]
+        if (not isinstance(pos, list) or len(pos) != 3 or
+                not all(type(n) in (int, float) and math.isfinite(n) for n in [*pos, yaw]) or
+                math.dist(pos[:2], item["position_m"][:2]) > .05 + 1e-9 or abs(yaw) > 15 + 1e-9):
+            raise ValueError(f"{name} 的水平偏移不得超过 5 cm，朝向变化不得超过 15°。")
+        box = boxes[LABELS.index(name)]
+        offset = box.center[:2] - item["position_m"][:2]
+        box.yaw = math.radians(yaw)
+        box.center[:2] = pos[:2] + rot(box.yaw) @ offset
+        item["position_m"][:2] = pos[:2]
+        item["yaw_deg"] = yaw
+        poses[name] = dict(position_m=pos, yaw_deg=yaw)
+    if not _same_json(scene, sample["scene"]):
+        raise ValueError("双块实验只能改变白块、黑块的水平位置与朝向。")
+    white, black, stand = boxes[:3]
+    if np.any(abs(black.center[:2] - stand.center[:2]) + half_extent(black) > stand.size[:2] / 2 + 1e-9):
+        raise ValueError("黑块旋转后的底面必须完全落在箱顶。")
+    for other in boxes[2:]:
+        if np.all(abs(white.center[:2] - other.center[:2]) < half_extent(white) + half_extent(other)):
+            raise ValueError("白块的初始位置与场景物体重叠。")
+    return dict(seed=seed, sampled_layout_sha256=hashlib.sha256(raw).hexdigest(), initial_poses=poses)
+
+
 def run(args):
     import numpy as np
-    from floor_path import LABELS, MAX_ATTEMPTS, TOLERANCE
+    from floor_path import LABELS, MAX_ATTEMPTS, TOLERANCE, half_extent
     from nexus_grasp import NAMES, STEP, simulate
     from room_transfer import layout
 
@@ -48,8 +105,10 @@ def run(args):
             raise ValueError("执行目标与准备的控制器不一致。")
     # Use the exact bound geometry. Discard layout's legacy table/stack destinations.
     boxes, start, _ = layout(doc)
+    overlay = _sampled_layout(doc, boxes, args.layout) if getattr(args, "layout", None) else {}
+    trace = getattr(args, "robot_trace", False)
     for i, goal in enumerate(goals):
-        extent = boxes[i].size[:2] / 2
+        extent = half_extent(boxes[i])
         for wall in boxes[3:8]:
             axis = int(wall.size[0] > wall.size[1])
             side = np.sign(wall.center[axis])
@@ -58,7 +117,7 @@ def run(args):
         for item in boxes[2:]:
             if np.all(abs(goal - item.center[:2]) < extent + item.size[:2] / 2):
                 raise ValueError(f"{LABELS[i]} 指定的地面落点已被场景物体占用。")
-    if np.all(abs(goals[0] - goals[1]) < (boxes[0].size[:2] + boxes[1].size[:2]) / 2):
+    if np.all(abs(goals[0] - goals[1]) < half_extent(boxes[0]) + half_extent(boxes[1])):
         raise ValueError("两个物块的目标范围重叠，请修改落点。")
 
     (out / "scene-task.json").write_bytes(scene_bytes)
@@ -67,7 +126,7 @@ def run(args):
                    origin="Studio room centre, +X inward, +Y left",
                    targets=LABELS, goals_xy_m=goals, joint_names=NAMES, step_s=STEP,
                    position_tolerance_m=TOLERANCE, minimum_settle_s=1.0,
-                   max_attempts_per_object=MAX_ATTEMPTS, simulation_only=True)
+                   max_attempts_per_object=MAX_ATTEMPTS, simulation_only=True, **overlay)
     write(out / "mission.json", mission)
     write(out / "source.json", dict(adapter="mobile_room.floor_pair", controller_sha256=args.digest,
                                     bound_task_sha256=digest, robot="Nano", simulation_only=True,
@@ -85,7 +144,13 @@ def run(args):
             pass  # A locked preview on Windows must not interrupt contact evaluation.
 
     progress("规划停靠点并计算接触")
-    result, rows = simulate(args.model_dir, boxes, start, goals, fixed_floor=True)
+    if trace:
+        tmp = out / "robot-trace.jsonl.tmp"
+        with tmp.open("w", encoding="utf8") as stream:
+            result, rows = simulate(args.model_dir, boxes, start, goals, fixed_floor=True, trace=stream)
+        tmp.replace(out / "robot-trace.jsonl")
+    else:
+        result, rows = simulate(args.model_dir, boxes, start, goals, fixed_floor=True)
     if not rows:
         raise ValueError("接触求解器未返回轨迹。")
     steps = result["steps"]
@@ -107,6 +172,14 @@ def run(args):
                      min(2, completed + int(holding)), completed, n)
         count = render(out, args.model_dir, boxes, rows, fps=args.fps, on_frame=on_frame,
                        target_labels=LABELS)
+    if overlay or trace:
+        video_steps = [round(rows[i * 50 // args.fps]["t"] / STEP) for i in range(count)]
+        write(out / "recording.json", dict(
+            robot="Nano", robot_type="adora_nano", dt_s=STEP, joints=NAMES,
+            robot_trace=trace, positions_source="interpolated right-arm simulation commands",
+            video_trace=bool(count), video_frames=count, fps=args.fps, video_steps=video_steps,
+            samples=[dict(step=round(row["t"] / STEP)) for row in rows] if trace else [],
+        ))
     ok = result["task_success"] and placed == picked == 2 and not result["unexpected_contacts"]
     result.update(kind="nano-room-mobile-pick", task_mode="pair_transfer",
                   task_name="白块和黑块顺序定点抓放 · 接触仿真", task_success=ok, robot="Nano", arm="right",
@@ -114,7 +187,7 @@ def run(args):
                   controller_hash=args.digest, model_hash=model_hash, joint=NAMES[1], graph_joint=NAMES[1],
                   frames=len(rows), video_frames=count, video_trace=bool(count), video_fps=args.fps,
                   requested=LABELS, cubes_total=2, cubes_picked=picked, cubes_placed=placed,
-                  elapsed_sim_s=steps * STEP, simulation_only=True, execution_authorized=False)
+                  elapsed_sim_s=steps * STEP, simulation_only=True, execution_authorized=False, **overlay)
     if not ok:
         result.setdefault("error", "双块抓放未通过抬升、双指接触、落点或稳定性检查。")
     progress("两块已放稳" if ok else result["error"], rows[-1]["target"], steps, steps, picked,
@@ -129,6 +202,8 @@ if __name__ == "__main__":
     parser.add_argument("--digest", required=True)
     parser.add_argument("--goals", required=True)
     parser.add_argument("--fps", type=int, required=True)
+    parser.add_argument("--layout", type=Path)
+    parser.add_argument("--robot-trace", action="store_true")
     args = parser.parse_args()
     try:
         run(args)

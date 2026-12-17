@@ -81,8 +81,14 @@ pub(super) fn recorded_frames(trial: &Path, result: Option<&Value>, requested: b
     if !requested || count == 0 {
         return 0;
     }
+    let floor_pair = result.is_some_and(|r| r["task_mode"] == "pair_transfer"
+        && r["placement"] == "two_fixed_floor_targets");
+    if floor_pair && !trial.join("simulation.mp4").metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+        return 0;
+    }
     for idx in [0, count - 1] {
-        let file = trial.join("camera").join(format!("{idx:06}.png"));
+        let frame = if floor_pair { format!("{idx:05}.jpg") } else { format!("{idx:06}.png") };
+        let file = trial.join("camera").join(frame);
         if !file.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
             return 0;
         }
@@ -186,6 +192,12 @@ mod tests {
         assert_eq!(count(), 2);
         assert_eq!(recorded_frames(&dir, Some(&result), false), 0);
         assert_eq!(recorded_frames(&dir, None, true), 0);
+        let pair = json!({"video_frames":2,"task_mode":"pair_transfer","placement":"two_fixed_floor_targets"});
+        std::fs::write(cam.join("00000.jpg"), b"x").unwrap();
+        std::fs::write(cam.join("00001.jpg"), b"x").unwrap();
+        assert_eq!(recorded_frames(&dir, Some(&pair), true), 0);
+        std::fs::write(dir.join("simulation.mp4"), b"x").unwrap();
+        assert_eq!(recorded_frames(&dir, Some(&pair), true), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
