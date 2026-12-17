@@ -114,8 +114,8 @@ def main():
         area_clear = bool(args.get("area_clear_confirmed", True))
         dry_run = bool(args.get("dry_run", False))
         clear_stop = bool(args.get("clear_stop", False))
-        max_items = args.get("max_items", 2)
-        max_iters = args.get("max_dock_iters", 14)
+        max_items = args.get("max_items", 4)
+        max_iters = args.get("max_dock_iters", 11)
         cli_args = ["run"]
         if dry_run:
             cli_args.append("--dry-run")
@@ -123,7 +123,7 @@ def main():
             cli_args.append("--area-clear-confirmed")
         if clear_stop:
             cli_args.append("--clear-stop")
-        if isinstance(max_items, int) and 1 <= max_items <= 5:
+        if isinstance(max_items, int) and 1 <= max_items <= 8:
             cli_args.extend(["--max-items", str(max_items)])
         if isinstance(max_iters, int) and 1 <= max_iters <= 20:
             cli_args.extend(["--max-dock-iters", str(max_iters)])

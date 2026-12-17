@@ -3453,15 +3453,23 @@ def main():
     st = sub.add_parser("status")
     st.add_argument("--clear-stop", action="store_true")
     st.add_argument("--no-head-scan", action="store_true")
+    st.add_argument("--legacy", action="store_true")
     rn = sub.add_parser("run")
     rn.add_argument("--area-clear-confirmed", action="store_true")
     rn.add_argument("--dry-run", action="store_true")
     rn.add_argument("--clear-stop", action="store_true")
-    rn.add_argument("--max-items", type=int, default=2)
-    rn.add_argument("--max-dock-iters", type=int, default=14)
+    rn.add_argument("--max-items", type=int, default=4)
+    rn.add_argument("--max-dock-iters", type=int, default=11)
+    rn.add_argument("--legacy", action="store_true")
     a = ap.parse_args()
     if a.cmd == "stop":
         mg.cmd_stop(a)
+    elif not getattr(a, "legacy", False):
+        import tidy_sort as ts
+        if a.cmd == "status":
+            ts.cmd_status(a)
+        elif a.cmd == "run":
+            ts.cmd_run(a)
     elif a.cmd == "status":
         cmd_status(a)
     elif a.cmd == "run":
