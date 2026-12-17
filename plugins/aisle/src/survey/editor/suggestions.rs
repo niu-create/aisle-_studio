@@ -14,6 +14,10 @@ pub(super) struct Review {
 }
 
 impl AssetEditor {
+    pub(in crate::survey) fn suggestion_pending(&self) -> bool {
+        self.review.pending.is_some()
+    }
+
     pub(in crate::survey) fn proposed_outline(&self, photo: &str) -> Option<&[Pixel]> {
         self.asset
             .suggestions
@@ -29,10 +33,14 @@ impl SurveyPane {
             .get(self.index)
             .map(|p| (p.id.clone(), self.editor.axis));
         if context != self.editor.review.scale_context {
+            self.editor.drag = None;
             self.view
                 .text_input(cx, ids!(suggest_scale))
                 .set_text(cx, "");
             self.editor.review.scale_context = context;
+            if self.editor.review.open {
+                self.suggestion_labels(cx);
+            }
         }
     }
     pub(super) fn suggestion_labels(&self, cx: &mut Cx) {
@@ -81,8 +89,9 @@ impl SurveyPane {
         self.view
             .label(cx, ids!(suggest_source))
             .set_text(cx, &source);
+        let available = s.is_some_and(|s| self.photos.iter().any(|p| p.id == s.photo));
         for id in [ids!(suggest_photo) as &[LiveId], ids!(suggest_outline)] {
-            self.view.button(cx, id).set_enabled(cx, s.is_some());
+            self.view.button(cx, id).set_enabled(cx, available);
         }
         self.view.text_input(cx, ids!(suggest_value)).set_text(
             cx,

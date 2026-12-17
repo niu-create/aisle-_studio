@@ -12,7 +12,7 @@ from nexus_grasp import ET, Rotation, transform, FLOOR_Z, make_arm, posture
 
 
 @contextmanager
-def recorder(out, labels):
+def recorder(out, labels, fps=20, heading="Nano 整机"):
     try:
         font = ImageFont.truetype("msyh.ttc", 21)
     except OSError:
@@ -20,7 +20,7 @@ def recorder(out, labels):
     folder = out / "camera"
     folder.mkdir()
     count = 0
-    movie = cv2.VideoWriter(str(out / "simulation.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 20, (1152, 432))
+    movie = cv2.VideoWriter(str(out / "simulation.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), fps, (1152, 432))
 
     def emit(image, phase, t, second=None):
         nonlocal count
@@ -29,7 +29,7 @@ def recorder(out, labels):
         title = labels.get(phase, phase)
         if second is not None:
             title = {"start": "准备抓取", "align": "抬高并对正"}.get(phase, title)
-        draw.text((12, 6), "Nano 整机 · " + title, font=font)
+        draw.text((12, 6), heading + " · " + title, font=font)
         draw.text((590, 6), "夹爪近景 · Nexus3D" if second is not None else "Nexus3D", font=font)
         draw.text((965, 6), f"仿真 {t:.1f} 秒", font=font)
         canvas.paste(image, (0, 40))
@@ -98,7 +98,7 @@ def cube():
     return handle
 
 
-def render(out, folder, boxes, rows):
+def render(out, folder, boxes, rows, *, fps=20, on_frame=None, target_labels=None):
     if not glfw.init():
         raise RuntimeError("无法初始化离屏回放")
     try:
@@ -107,12 +107,12 @@ def render(out, folder, boxes, rows):
         if not window:
             raise RuntimeError("无法创建 OpenGL 上下文")
         glfw.make_context_current(window)
-        return draw_run(out, Path(folder), boxes, rows)
+        return draw_run(out, Path(folder), boxes, rows, fps=fps, on_frame=on_frame, target_labels=target_labels)
     finally:
         glfw.terminate()
 
 
-def draw_run(out, folder, boxes, rows):
+def draw_run(out, folder, boxes, rows, *, fps=20, on_frame=None, target_labels=None):
     for flag in (gl.GL_DEPTH_TEST, gl.GL_NORMALIZE, gl.GL_LIGHTING, gl.GL_LIGHT0, gl.GL_COLOR_MATERIAL):
         gl.glEnable(flag)
     gl.glClearColor(0.09, 0.115, 0.15, 1.0)
@@ -191,6 +191,15 @@ def draw_run(out, folder, boxes, rows):
             center = np.array([0.0, 0.0, 0.12]) if wide and room else np.r_[xy, 0.22] + [0.06, -0.1, 0]
             scale = 1.68 if wide and room else 0.65
             eye = center + [-1.2, -2.2, 1.55]
+        if target_labels:
+            # The floor pair runs with the right arm on the +X side. Look from
+            # that side so the base doesn't hide the block during the lift.
+            if near:
+                eye = center + [0.48, 1.0, 0.48]
+            else:
+                if not wide:
+                    center = np.r_[xy, 0.22] + [0.14, 0.08, 0]
+                eye = center + [1.85, -1.7, 1.85]
         gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
         gl.glMatrixMode(gl.GL_PROJECTION)
         gl.glLoadIdentity()
@@ -227,6 +236,7 @@ def draw_run(out, folder, boxes, rows):
             gl.glPopMatrix()
         gl.glPopMatrix()
         for j, point in enumerate(tips):
+            # Match the fixed pad axes per arm in nexus_grasp.simulate.
             b = boxes[j]
             along_y = rod or (not dual and b.size[1] < b.size[0])
             orientation = Rotation.from_euler("z", b.yaw + along_y * np.pi / 2).as_matrix()
@@ -235,7 +245,7 @@ def draw_run(out, folder, boxes, rows):
                 box(
                     pos,
                     [0.008, 0.025, 0.007 if rod else min(0.022, 0.76 * b.size[2])],
-                    [0.08, 0.105, 0.13],
+                    [0.24, 0.32, 0.4] if target_labels else [0.08, 0.105, 0.13],
                     orientation,
                 )
                 box(pos + [0, 0, 0.04], [0.007, 0.017, 0.08], [0.16, 0.2, 0.25], orientation)
@@ -260,10 +270,11 @@ def draw_run(out, folder, boxes, rows):
         transit="前往下一目标",
         reset="复位",
     )
-    with recorder(out, labels) as emit:
+    with recorder(out, labels, fps, "Nano 接触仿真" if target_labels else "Nano 整机") as emit:
         count = 0
-        for i in range(0, len(rows) * 2, 5):
-            row = rows[i // 2]
+        # The solver emits observations at 50 Hz regardless of the video rate.
+        for i in range((len(rows) * fps + 49) // 50):
+            row = rows[(i * 50) // fps]
             links = static.copy()
             for j, arm in enumerate(arms):
                 q = (
@@ -274,6 +285,11 @@ def draw_run(out, folder, boxes, rows):
                     else posture(arm, 0.5, -0.28, 0.29)
                 )
                 links.update(arm.fk(q))
-            emit(view(row, False), row["phase"], row["t"], view(row, True))
+            phase = row["phase"]
+            if target_labels:
+                phase = target_labels[row["target"]] + " · " + labels.get(phase, phase)
+            emit(view(row, False), phase, row["t"], view(row, True))
             count += 1
+            if on_frame and (count == 1 or count % 4 == 0):
+                on_frame(row, count)
     return count

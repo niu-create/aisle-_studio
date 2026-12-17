@@ -32,6 +32,51 @@ impl Survey {
         self.root.join("photos")
     }
 
+    // Asset revisions use the oriented image dimensions to validate their marks,
+    // even after the image itself is no longer in the library.
+    fn photo_metadata(&self, id: &str) -> PathBuf {
+        self.root.join("photo-metadata").join(format!("{id}.json"))
+    }
+
+    pub fn delete_photo(&self, photo: &Photo) -> Result<()> {
+        if photo.id.len() != 64 || !photo.id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            bail!("Invalid source photo ID");
+        }
+        let root = self.photos();
+        let dir = root.join(&photo.id);
+        if !fs::symlink_metadata(&dir)?.is_dir() {
+            bail!("Invalid survey photo directory");
+        }
+        let record = fs::read(dir.join("photo.json"))?;
+        if serde_json::from_slice::<Photo>(&record)? != *photo {
+            bail!("Stored survey photo identity differs");
+        }
+        // Never delete an unrelated file or follow a link in an import directory.
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file()
+                || !matches!(
+                    entry.file_name().to_str(),
+                    Some("photo.json" | "original.jpg" | "original.png" | "thumbnail.png"
+                        | "preview.png" | "room.json" | "mapping-notes.json")
+                )
+            {
+                bail!("Unexpected file in the photo directory");
+            }
+        }
+        let metadata = self.photo_metadata(&photo.id);
+        fs::create_dir_all(self.root.join("photo-metadata"))?;
+        let mut tmp = tempfile::NamedTempFile::new_in(&self.root)?;
+        tmp.write_all(&record)?;
+        tmp.persist(metadata)?;
+
+        // Unpublish the whole import at once, so list() never sees a partial photo.
+        let retired = tempfile::tempdir_in(root)?;
+        fs::rename(dir, retired.path().join("photo"))?;
+        retired.close()?;
+        Ok(())
+    }
+
     pub fn list(&self) -> Result<Vec<Photo>> {
         let root = self.photos();
         if !root.exists() {
@@ -119,7 +164,15 @@ impl Survey {
     }
 
     pub fn room(&self, photo: &Photo) -> Result<String> {
-        let path = self.photos().join(&photo.id).join("room.json");
+        self.photo_text(photo, "room.json")
+    }
+
+    pub fn mapping_notes(&self, photo: &Photo) -> Result<String> {
+        self.photo_text(photo, "mapping-notes.json")
+    }
+
+    fn photo_text(&self, photo: &Photo, key: &str) -> Result<String> {
+        let path = self.photos().join(&photo.id).join(key);
         match fs::read(path) {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
@@ -132,11 +185,25 @@ impl Survey {
         if room.chars().any(char::is_control) {
             bail!("Use a single-line room name");
         }
+        self.save_photo_text(photo, "room.json", room)
+    }
+
+    pub fn save_mapping_notes(&self, photo: &Photo, notes: &str) -> Result<()> {
+        if notes.contains('\0') || notes.chars().count() > 1000 {
+            bail!("建图要求请控制在 1000 个字符内。");
+        }
+        if self.mapping_notes(photo)? == notes {
+            return Ok(());
+        }
+        self.save_photo_text(photo, "mapping-notes.json", notes)
+    }
+
+    fn save_photo_text(&self, photo: &Photo, key: &str, value: &str) -> Result<()> {
         let folder = self.photos().join(&photo.id);
         let mut tmp = tempfile::NamedTempFile::new_in(&folder)?;
-        tmp.write_all(&serde_json::to_vec(room)?)?;
+        tmp.write_all(&serde_json::to_vec(value)?)?;
         tmp.as_file().sync_all()?;
-        tmp.persist(folder.join("room.json"))?;
+        tmp.persist(folder.join(key))?;
         Ok(())
     }
 
@@ -226,6 +293,42 @@ mod tests {
         assert_eq!(disambiguate_unique_name("新房间", "Room", taken), "新房间");
         assert!(has_duplicate_name("  MY ROOM ", "id-2", [("id-1", "My Room")]));
         assert!(!has_duplicate_name("My Room", "id-1", [("id-1", "My Room")]));
+    }
+
+    #[test]
+    fn delete_removes_only_selected_import_and_allows_reimport() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let project = dir.path().join("project");
+        let store = Survey::new(project.clone());
+        let source = dir.path().join("table.png");
+        image::RgbImage::new(32, 16).save(&source)?;
+        let first = store.import(&source)?;
+        store.assign_room(&first, "A")?;
+        let copy = dir.path().join("other.png");
+        fs::copy(&source, &copy)?;
+        let second = store.import(&copy)?;
+        let mut invalid = first.clone();
+        invalid.id = "../outside".into();
+        assert!(store.delete_photo(&invalid).is_err());
+        invalid.id = second.id.clone();
+        assert!(store.delete_photo(&invalid).is_err());
+        assert_eq!(store.list()?.len(), 2);
+
+        store.delete_photo(&first)?;
+        assert_eq!(fs::read(&source)?, fs::read(&copy)?);
+        assert!(!store.original_path(&first).exists());
+        assert!(store.preview(&first, true).is_err());
+        assert!(store.preview(&first, false).is_err());
+        let store = Survey::new(project);
+        assert_eq!(store.list()?, vec![second.clone()]);
+        assert!(store.preview(&second, true).is_ok());
+        store.delete_photo(&second)?;
+        assert!(store.list()?.is_empty());
+        assert_eq!(store.import(&source)?, first);
+        assert_eq!(store.room(&first)?, "");
+        assert_eq!(store.preview(&first, false)?.width(), 32);
+        assert_eq!(store.list()?, vec![first]);
+        Ok(())
     }
 
     #[test]

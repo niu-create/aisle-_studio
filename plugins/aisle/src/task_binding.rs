@@ -135,6 +135,53 @@ fn project() -> Survey {
     Survey::new(runtime::user_data().join("aisle/survey"))
 }
 
+// A dropdown edits the first entry of an ordered task. Merely displaying the
+// form must not discard other entries or hints the dropdown cannot represent.
+fn choose_primary<T: Clone>(
+    targets: &mut Vec<String>,
+    choices: &[(String, T)],
+    index: usize,
+) -> Option<T> {
+    let Some((name, value)) = index.checked_sub(1).and_then(|i| choices.get(i)) else {
+        targets.clear();
+        return None;
+    };
+    if let Some(i) = targets.iter().position(|n| n.eq_ignore_ascii_case(name)) {
+        targets.swap(0, i);
+    } else if let Some(first) = targets.first_mut() {
+        first.clone_from(name);
+    } else {
+        targets.push(name.clone());
+    }
+    Some(value.clone())
+}
+
+// SavedTask only contains the editable fields. Carry forward extra recipe
+// settings from the same active binding, never from a different task.
+fn bound_parameters(p: &Survey, draft: &SavedTask) -> Option<serde_json::Value> {
+    let source = p.active_task_source_for(&draft.robot).ok()?;
+    if source.as_deref().is_some_and(|id| id != draft.id.as_str()) {
+        return None;
+    }
+    let (_, path) = p.active_task_for(&draft.robot).ok()??;
+    let active: BoundTask = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let SceneGoal::General { target_objects, target_surfaces, mut parameters } = active.goal else {
+        return None;
+    };
+    let same_scene = active.scene.reference() == draft.scene;
+    if (source.is_none() && !same_scene) || active.instruction != draft.instruction
+        || target_objects != draft.target_objects || target_surfaces != draft.target_surfaces
+    {
+        return None;
+    }
+    let fields = parameters.as_object_mut()?;
+    if !same_scene {
+        fields.remove("pickup_instance");
+        fields.remove("placement_instance");
+    }
+    Some(parameters)
+}
+
 /// Whether the workbench's video-trace setting, seen as `now`, was switched by the operator
 /// since it was last seen as `before`. A first look is not a switch, and neither is another
 /// robot: selecting a robot brings in that robot's own saved setup, which nobody chose for the
@@ -520,6 +567,8 @@ impl TaskBinding {
                     draft.success_criteria = a.success_criteria.clone();
                     draft.scene = a.scene.reference();
                     draft.placement_offset_m = a.placement_offset_m;
+                    draft.record_video = a.record_video;
+                    draft.video_fps = a.video_fps;
                     if let SceneGoal::General {target_objects,target_surfaces,..} = &a.goal {
                         draft.target_objects.clone_from(target_objects);
                         draft.target_surfaces.clone_from(target_surfaces);
@@ -720,12 +769,12 @@ impl TaskBinding {
             chooser.set_selected_item(cx, selection.map_or(0, |n| n + 1));
         }
 
-        let picked = pick
-            .map(|i| self.pickup_choices[i].0.as_str())
-            .unwrap_or(none_lbl.as_str());
-        let support = place
-            .map(|i| self.supports[i].0.as_str())
-            .unwrap_or(none_lbl.as_str());
+        let (objects, surfaces) = self.target_lists();
+        let display = |names: &[String]| {
+            if names.is_empty() { none_lbl.clone() } else { names.join(" → ") }
+        };
+        let picked = display(&objects);
+        let support = display(&surfaces);
         let lang = dorobot_studio_core::i18n::language();
         let sel_text = if lang == dorobot_studio_core::i18n::Language::Chinese {
             format!("目标物体 · {picked}\n目标表面 · {support}")
@@ -859,6 +908,24 @@ impl TaskBinding {
         Err("请输入两个有限数值，分别为沿桌面 X、Y 的偏移（厘米） / Enter X Y in cm".into())
     }
 
+    fn target_lists(&self) -> (Vec<String>, Vec<String>) {
+        let mut objects = self.current_task.target_objects.clone();
+        let mut surfaces = self.current_task.target_surfaces.clone();
+        // Preserve single-selection behavior for renamed instances and legacy
+        // Pickup goals, which can have selected instance IDs but no name hints.
+        if objects.len() <= 1 {
+            if let Some((name, _)) = self.pickup_choices.iter().find(|(_, id)| Some(id) == self.pickup.as_ref()) {
+                objects = vec![name.clone()];
+            }
+        }
+        if surfaces.len() <= 1 {
+            if let Some((name, _)) = self.supports.iter().find(|(_, link)| Some(link) == self.placement.as_ref()) {
+                surfaces = vec![name.clone()];
+            }
+        }
+        (objects, surfaces)
+    }
+
     fn collect_draft_from_form(&self, cx: &mut Cx) -> Result<SavedTask, String> {
         let name = self.view.text_input(cx, ids!(task_name)).text();
         let instruction = self.view.text_input(cx, ids!(bound_instruction)).text();
@@ -871,28 +938,7 @@ impl TaskBinding {
             .filter(|l| !l.is_empty())
             .map(str::to_owned)
             .collect();
-        let target_objects = self
-            .pickup
-            .as_ref()
-            .and_then(|id| {
-                self.pickup_choices
-                    .iter()
-                    .find(|(_, i)| i == id)
-                    .map(|(n, _)| n.clone())
-            })
-            .into_iter()
-            .collect();
-        let target_surfaces = self
-            .placement
-            .as_ref()
-            .and_then(|sup| {
-                self.supports
-                    .iter()
-                    .find(|(_, s)| s == sup)
-                    .map(|(l, _)| l.clone())
-            })
-            .into_iter()
-            .collect();
+        let (target_objects, target_surfaces) = self.target_lists();
         Ok(SavedTask {
             placement_offset_m: if self.robot == Some(Robot::Nano) {
                 Some(self.placement_offset(cx)?).filter(|xy| *xy != [0.; 2])
@@ -1102,6 +1148,8 @@ impl Widget for TaskBinding {
                         let _ = p.clear_active_task_for(robot_name);
                     }
                     self.saved_tasks = p.saved_tasks().map_err(|e| e.to_string())?;
+                    self.pickup = None;
+                    self.placement = None;
                     if let Some(next) = self.saved_tasks.first().cloned() {
                         let scene_pin = next.scene.clone();
                         self.load_task_into_form(cx, next);
@@ -1158,16 +1206,10 @@ impl Widget for TaskBinding {
                     self.open(cx, &r)?;
                 }
             } else if let Some(i) = self.view.drop_down(cx, ids!(pickup)).selected(&actions) {
-                self.pickup = i
-                    .checked_sub(1)
-                    .and_then(|i| self.pickup_choices.get(i))
-                    .map(|v| v.1.clone());
+                self.pickup = choose_primary(&mut self.current_task.target_objects, &self.pickup_choices, i);
                 self.sync(cx);
             } else if let Some(i) = self.view.drop_down(cx, ids!(placement)).selected(&actions) {
-                self.placement = i
-                    .checked_sub(1)
-                    .and_then(|i| self.supports.get(i))
-                    .map(|v| v.1.clone());
+                self.placement = choose_primary(&mut self.current_task.target_surfaces, &self.supports, i);
                 self.sync(cx);
             } else if click(ids!(activate)) {
                 let p = project();
@@ -1184,6 +1226,7 @@ impl Widget for TaskBinding {
                     return Err("Enter a task instruction".into());
                 }
                 // Persist task revision in Task Library alongside binding it (never silently ignore uniqueness/validation errors!).
+                let previous_parameters = bound_parameters(&p, &draft);
                 let saved_doc = p.save_task_doc(&draft, false).map_err(|e| {
                     let raw = e.to_string();
                     if raw.contains("already exists")
@@ -1210,6 +1253,9 @@ impl Widget for TaskBinding {
                     .bind_saved_task(&pin, robot_name, &draft)
                     .map_err(|e| e.to_string())?;
                 if let SceneGoal::General { parameters, .. } = &mut bound.goal {
+                    if let Some(previous) = previous_parameters {
+                        *parameters = previous;
+                    }
                     if let (Some(id), Some(link)) = (&self.pickup,&self.placement) {
                         parameters["pickup_instance"] = id.clone().into();
                         parameters["placement_instance"] = link.instance.clone().into();
@@ -1258,7 +1304,19 @@ impl Widget for TaskBinding {
 
 #[cfg(test)]
 mod tests {
-    use super::{video_trace_switched, Robot};
+    use super::{choose_primary, video_trace_switched, Robot};
+
+    #[test]
+    fn primary_selection_preserves_ordered_targets_until_cleared() {
+        let choices = vec![("白色方块".to_owned(), 1), ("黑块".to_owned(), 2)];
+        let mut targets = vec![choices[0].0.clone(), choices[1].0.clone()];
+        assert_eq!(choose_primary(&mut targets, &choices, 1), Some(1));
+        assert_eq!(targets, ["白色方块", "黑块"]);
+        assert_eq!(choose_primary(&mut targets, &choices, 2), Some(2));
+        assert_eq!(targets, ["黑块", "白色方块"]);
+        assert_eq!(choose_primary(&mut targets, &choices, 0), None);
+        assert!(targets.is_empty());
+    }
 
     #[test]
     fn only_a_switch_flipped_for_the_same_robot_reaches_the_task_form() {

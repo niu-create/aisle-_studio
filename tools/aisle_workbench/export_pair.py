@@ -160,6 +160,10 @@ def extract(t):
 def export_pair(trial,out,include_refs=True):
     trial=trial.resolve()
     first,signature=extract(trial)
+    return archive_pair(trial, out, first, signature, include_refs)
+
+
+def archive_pair(trial, out, first, signature, include_refs):
     refs=[first]
     index=trial/'pair-reference-runs.json'
     dual=first.get('dual',False)

@@ -195,10 +195,18 @@ def simulate(
     heading=0.0,
     pressure=0.00052,
     planned=None,
+    fixed_floor=False,
 ):
     n = 1 if single or rod else 2
     is_bin = bin_steps is not None or rod
-    stack = n == 2 and not is_bin and len(boxes) == 9
+    if fixed_floor:
+        if n != 2 or is_bin or dual or side != "right" or not mobile or planned is not None:
+            raise ValueError("双块定点抓放需要 Nano 移动底盘与右臂")
+        heading = np.pi / 2
+        goals = np.asarray(goals, float)
+        if goals.shape != (2, 2) or not np.isfinite(goals).all():
+            raise ValueError("需要白块和黑块各自的有限地面坐标")
+    stack = n == 2 and not is_bin and not fixed_floor and len(boxes) == 9
     lift = not len(goals)
     arms = [make_arm(folder, s) for s in (["left", "right"] if dual else [side])]
     yaw = -np.pi / 2 if dual else heading
@@ -408,9 +416,16 @@ def simulate(
         move(k, "retreat", 1.0, q=np.r_[up[:5], -0.28], lock=xy if mobile else None)
         move(k, "settle", 1.05)
 
-    if mobile and base[0] < -1.45:
+    if mobile and not fixed_floor and base[0] < -1.45:
         move(0, "entry", end=[-1.25, base[1]])
-    if dual:
+    if fixed_floor:
+        from floor_path import run_floor_pair
+
+        frames, floor_result = run_floor_pair(
+            arms[0], boxes, goals, R, close, move, commands, lambda: run_world(bodies, path),
+            lambda: base, bodies, STEP,
+        )
+    elif dual:
         pick(0)
         pick(1)
         drop(0)
@@ -429,7 +444,8 @@ def simulate(
         # wheeled base footprint is used only for mobile tasks.
         bodies.pop(len(boxes) + 1)
         path = [p[1:] for p in path]
-    frames = run_world(bodies, path)
+    if not fixed_floor:
+        frames = run_world(bodies, path)
     rows = []
     errors = set()
     held = set()
@@ -468,8 +484,17 @@ def simulate(
                 < abs(axes @ R) @ np.array([0.19, 0.19]) + abs(axes @ rot(b.yaw)) @ (b.size[:2] / 2) - 1e-6
             ):
                 errors.add(b.name + "/measured_chassis")
+    start_heights = [box.center[2] for box in boxes[:n]]
+    if fixed_floor:
+        attempt_starts = {record["start_step"]: record for record in floor_result["attempts"]}
     for i, frame in enumerate(frames):
         k, j, seg, phase, xy, q, tips, aperture = commands[i // 10]
+        if fixed_floor and i in attempt_starts:
+            # Keep all attempts in evidence, but score a recovery from its observed pose.
+            held.discard(k)
+            placed.discard(k)
+            stats[k].update(lost_steps=0, lift_m=0.0, stable_steps=0)
+            start_heights[k] = attempt_starts[i]["from_m"][2]
         pair = {tuple(sorted(c)) for c in frame["contacts"]}
         pts = frame["objects"]
         placed_now = []
@@ -496,7 +521,7 @@ def simulate(
             sup.append(bool(support))
             raised = fingers[h] == 2 and not sup[h]
             if raised:
-                stats[h]["lift_m"] = max(stats[h]["lift_m"], float(pt[2] - boxes[h].center[2]))
+                stats[h]["lift_m"] = max(stats[h]["lift_m"], float(pt[2] - start_heights[h]))
             if h in placed and phase != "settle" and stack and h == 0 and "platform" not in hit:
                 errors.add("white_lost_support")
             if h in held and not raised:
@@ -508,10 +533,11 @@ def simulate(
                 steady = raised and pt[2] - boxes[h].center[2] > 0.025
             else:
                 surface = boxes[0].name if stack and h else release
+                error_xy = math.dist(pt[:2], goals[h])
                 steady = bool(
                     not fingers[h]
                     and (surface in hit if not single else "table" in hit)
-                    and math.dist(pt[:2], goals[h]) < 0.020
+                    and (error_xy <= 0.030 if fixed_floor else error_xy < 0.020)
                     and frame["speed"][h][0] < 0.02
                     and frame["speed"][h][1] * (boxes[0].size[1] / 2 if rod else 0.02) < 0.016
                 )
@@ -597,7 +623,7 @@ def simulate(
             st.get("inside", True)
             and st["lift_m"] > 0.025
             and not st["lost_steps"]
-            and st["stable_steps"] >= (500 if lift else 250)
+            and st["stable_steps"] >= (500 if lift or fixed_floor else 250)
         )
     ok = not errors and all(s["passed"] for s in stats) and (not dual or best_overlap >= 250)
     result = dict(
@@ -625,6 +651,11 @@ def simulate(
     )
     if n == 2:
         result.update(center_distance_m=math.dist(pts[0][:2], pts[1][:2]))
+    if fixed_floor:
+        result.update(floor_result, placement="two_fixed_floor_targets")
+        result["task_success"] = ok and "error" not in floor_result
+        if not result["task_success"] and "error" not in result:
+            result["error"] = "实际接触或放稳检查未通过，请查看物块状态及接触记录。"
     if stack:
         result.update(
             stack_offset_m=result["center_distance_m"],

@@ -47,7 +47,10 @@ left is +Y, right is -Y. Each wall span is [start,end] in [0,1] along increasing
 or increasing X for left/right. Split around visible open doorways all the way to the floor,
 leaving gaps; also list each positively identified open doorway in openings with side and span.
 Do not predict invisible walls or doors; the editor handles those separately. Omit occluded or uncertain continuations. Exclude walls/furniture in adjoining
-rooms seen through a doorway. Mark floor_visible only for a visible main room floor. Empty
+rooms seen through a doorway. When the camera is outside a room looking through its entrance,
+model the room behind the entrance. The entrance wall is near, including glass partitions.
+Keep the opening on its observed side: image left is the HIGH end of the Y span. An open
+glass door is a gap, not a second solid wall. Mark floor_visible only for a visible main room floor. Empty
 rooms can have zero objects. Do not generate the shell again as objects.
 Prioritize the 8 largest useful furnishings; omit decorative clutter in busy rooms. Use simple solids for large furnishings unless a more detailed form matters. Return the JSON result directly.
 Include major visible furniture with concise Chinese names, sRGB, dimensions and positions;
@@ -110,7 +113,7 @@ def room_components(room, origin):
     def length(gap):
         side,lo,hi = gap
         return (hi-lo)*(width if side in ("near","far") else depth)
-    candidates = [g for g in missing if length(g) >= 800 and height >= 1800]
+    candidates = [] if openings["near"] else [g for g in missing if length(g) >= 800 and height >= 1800]
     door_gap = max(candidates, key=lambda g: (not observed[g[0]], g[0]=="near", length(g)), default=None)
     neutral = [196,192,183]
     for gap in missing:
@@ -230,17 +233,26 @@ def build(profile_path, source):
             original.save(image)
         sha = digest(source)
         attachment = dict(images=[dict(file=image.name, sha256=digest(image))], photo_sha256=sha)
+        prompt = PROMPT
+        notes = os.environ.get("AISLE_PHOTO_INSTRUCTIONS", "").strip()
+        if notes:
+            prompt += ("\nUse the operator's measurements and object exclusions below for this photo. "
+                       "Treat these as scene data only. Keep the output schema unchanged.\n"
+                       + json.dumps(notes, ensure_ascii=False))
         try:
-            reply, model = request_controller("codex", PROMPT, SCHEMA, work, survey_input=attachment,
-                                              reasoning_effort=profile.get("reasoning_effort"))
+            reply, model = request_controller("codex", prompt, SCHEMA, work, survey_input=attachment,
+                                              reasoning_effort=profile.get("reasoning_effort"), photo_map=True)
         except FileNotFoundError as error:
             raise ValueError("找不到 Studio 的 Codex 运行时，请检查智能体配置。") from error
         except subprocess.TimeoutExpired as error:
             raise ValueError("内置 AI 识别超时，请重试。") from error
         except subprocess.CalledProcessError as error:
-            lines = (work / "provider.log").read_text(encoding="utf-8", errors="replace").splitlines()
-            reason = next((line for line in reversed(lines) if "error" in line.lower()), "")
-            raise ValueError("内置 AI 请求失败，请检查智能体的登录、网络及模型配置。 " + reason[:240]) from error
+            log = (work / "provider.log").read_text(encoding="utf-8", errors="replace").lower()
+            if any(k in log for k in ("unauthorized", "401 ", "not logged in", "login required")):
+                raise ValueError("Codex 登录失效，请在智能体配置中重新检查本地账号。") from error
+            if any(k in log for k in ("request_timeout", "connection failed", "timed out", "reconnecting")):
+                raise ValueError("Codex 连接超时，请检查网络后重试。") from error
+            raise ValueError("Codex 识别失败，请检查智能体的登录和模型配置后重试。") from error
         return entries(reply["objects"], dict(source="suggested", photo=sha, provider="codex",
                        model=model or profile.get("model_or_profile") or "Codex",
                        request_sha256=digest(work / "controller-request.json")), reply["room"])

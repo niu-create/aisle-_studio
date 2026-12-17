@@ -22,6 +22,13 @@ mod photo;
 mod rules;
 mod templates;
 mod tabletop;
+
+#[derive(Clone, Copy)]
+pub(super) enum PhotoMapStage {
+    Recognizing,
+    Building { done: usize, total: usize },
+    Saving { total: usize },
+}
 mod workcell;
 mod workspace;
 use dorobot_studio_core::survey::scene::agent_edit::{EditSource, changed_ids};
@@ -334,6 +341,10 @@ script_mod! {
             draw_label +:{color:#(theme_rgb(0xE5E7EC, 0x1C1C1E)) color_active:#(theme_rgb(0xFFFFFF, 0x0055B8)) color_match:#(theme_rgb(0x64B5FF, 0x007AFF))}
             draw_row +:{color_active:#(theme_rgb(0x19334D, 0xE5F0FF)) color_hover:#(theme_rgb(0x2D313A, 0xF0F4FA))}
             draw_heading.color:#(theme_rgb(0xA8B2C1, 0x5B6270)) draw_meta.color:#(theme_rgb(0x98A0AD, 0x6E7480))}
+        photo_map_bar := Row{visible:false padding:Inset{left:10 right:10 top:5 bottom:5} spacing:8
+            Heading{text:"AI"}
+            photo_map_message := Caption{}
+            photo_map_dismiss := Tool{text:"×" width:28 a11y_name:"Dismiss"}}
         library_bar := Row{padding:Inset{left:8 right:8 top:4 bottom:4} library := Choice{width:185} open_scene := Tool{text:"Open"}
             open_scene_file := Tool{text:"Open file…"} new_scene := Tool{text:"New"} scene_name := Field{empty_text:"Scene name"}
             save_scene_btn := Tool{text:"Save"} save_as := Tool{text:"Save As…"} delete_scene := Tool{text:"Delete"}}
@@ -777,6 +788,8 @@ pub struct SceneEditorPane {
     room_photo: Option<photo::PhotoDraft>,
     #[rust]
     tabletop_job: Option<tabletop::Job>,
+    #[rust]
+    photo_map_job: Option<tabletop::MapJob>,
     #[rust]
     scene_camera: Option<Camera>,
     #[rust]
@@ -2218,6 +2231,12 @@ impl SceneEditorPane {
         Some(gpu::logical_point(area, abs))
     }
     fn actions(&mut self, cx: &mut Cx, a: &Actions) -> Result<(), String> {
+        if self.view.button(cx, ids!(photo_map_dismiss)).clicked(a) {
+            self.view.widget(cx, ids!(photo_map_bar)).set_visible(cx, false);
+            self.show_shortcuts(cx);
+            self.view.redraw(cx);
+            return Ok(());
+        }
         // Enter already ends editing a text field. Esc does too in Blender, so the viewport gets the keys back.
         if a.iter().filter_map(|action| action.as_widget_action())
             .any(|action| matches!(action.cast::<TextInputAction>(), TextInputAction::Escaped))
@@ -2774,6 +2793,7 @@ impl Widget for SceneEditorPane {
         if !self.view.visible {
             return;
         }
+        self.poll_tabletop(cx);
         if self.asset_placement_event(cx, event) { return; }
         if self.context_menu.is_some() {
             self.handle_viewport_menu(cx, event, scope);
@@ -2819,7 +2839,6 @@ impl Widget for SceneEditorPane {
             return;
         }
         self.poll_edit(cx);
-        self.poll_tabletop(cx);
         // A click outside the text field being edited ends the edit, as in Blender. A widget the
         // click lands on can still take focus itself while this event is dispatched.
         if let Event::MouseDown(e) = event {
@@ -3106,11 +3125,26 @@ impl Widget for SceneEditorPane {
 }
 
 impl SceneEditorPaneRef {
-    pub fn model_photo(&self, cx: &mut Cx, path: &std::path::Path, use_ai: bool) {
+    pub fn model_photo(&self, cx: &mut Cx, path: &std::path::Path) {
         if let Some(mut w) = self.borrow_mut() {
             if !w.loaded { w.initialize_layout(cx); }
-            if let Err(e) = w.start_tabletop(cx, Some(path), if use_ai { tabletop::Mode::Ai } else { tabletop::Mode::Review }) { w.reject(cx, &e); }
+            if let Err(e) = w.start_tabletop(cx, Some(path), tabletop::Mode::Review) {
+                w.reject(cx, &e);
+            }
         }
+    }
+    pub(super) fn map_photo(&self, cx: &mut Cx, path: &std::path::Path, name: &str, notes: &str) -> Result<(), String> {
+        let mut w = self.borrow_mut().ok_or("无法打开场景编辑器，请重试。")?;
+        if !w.loaded { w.initialize_layout(cx); }
+        w.start_photo_map(cx, path, name, notes)
+    }
+    pub(super) fn finish_photo_map(&self, cx: &mut Cx) -> Option<(String, bool)> {
+        self.borrow_mut()?.finish_photo_map(cx)
+    }
+    pub(super) fn photo_map_progress(&self) -> Option<(PhotoMapStage, std::time::Duration)> {
+        let editor = self.borrow()?;
+        let job = editor.photo_map_job.as_ref()?;
+        Some((job.stage, job.started.elapsed()))
     }
     pub fn expanded(&self) -> bool {
         self.borrow().is_some_and(|w| w.expanded)

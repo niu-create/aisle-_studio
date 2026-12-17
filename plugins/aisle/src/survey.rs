@@ -1,5 +1,6 @@
 mod editor;
 use dorobot_studio_core::{
+    i18n::tr,
     runtime,
     survey::{Photo, PhotoPixels, Survey},
     widgets::video_player::VideoPlayerWidgetRefExt,
@@ -29,10 +30,16 @@ script_mod! {
         View{width: Fill height: Fit flow: Right spacing: 10 align: Align{y:0.5}
             pick := mod.widgets.ux.PrimaryButton{text:"Import photos"}
             previous_photo := mod.widgets.ux.ToolButton{text:"Previous"}
-            build_photo_scene := Tool{text:"Build scene from this photo"}
+            build_photo_scene := Tool{text:"Manual modeling…"}
             edit_assets := Tool{text:"Edit assets"}
             next_photo := mod.widgets.ux.ToolButton{text:"Next"}
             file_label := Label{width:Fill text:"Drop room or object photos here"}
+            delete_photo := Tool{text:"Delete photo"}
+        }
+        delete_prompt := Line{visible:false
+            delete_message := Caption{}
+            cancel_delete := Tool{text:"Cancel"}
+            confirm_delete := mod.widgets.ux.StopButton{text:"Confirm deletion"}
         }
         thumb_bar := View{width:Fill height:Fit flow:Right spacing:8
             thumb0 := PhotoTile{} thumb1 := PhotoTile{} thumb2 := PhotoTile{}
@@ -100,9 +107,17 @@ script_mod! {
                 asset_feedback := Caption{}
             }
         }
-        Line{
-            import_result := Label{width:Fill max_lines:5 text:"JPEG and PNG · Drop files in the photo area"}
-            ai_photo_scene := mod.widgets.ux.PrimaryButton{visible:false text:"Build with AI"}
+        import_result := Label{width:Fill max_lines:3 text:"JPEG and PNG · Drop files in the photo area"}
+        photo_map_status := Label{visible:false width:Fill max_lines:3}
+        photo_map_progress := Line{visible:false spacing:12
+            photo_map_stage := Label{width:Fit}
+            photo_map_meter := ProgressBar{width:Fill height:8 ease_secs:0.0}
+            photo_map_elapsed := Label{width:Fit}
+        }
+        photo_map_options := Line{visible:false
+            Label{text:"Mapping notes (optional)"}
+            photo_map_notes := Field{empty_text:"Room dimensions, doorway or objects to omit"}
+            ai_photo_scene := mod.widgets.ux.PrimaryButton{visible:false text:"Build and save with AI"}
         }
     }
 }
@@ -122,6 +137,8 @@ pub struct SurveyPane {
     #[rust]
     index: usize,
     #[rust]
+    pending_delete: Option<String>,
+    #[rust]
     imports: Option<Receiver<Import>>,
     #[rust]
     queue: Option<Sender<Import>>,
@@ -133,7 +150,11 @@ pub struct SurveyPane {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ModelSelectedPhoto(pub PathBuf, pub bool);
+pub(crate) struct ModelSelectedPhoto {
+    pub path: PathBuf,
+    pub ai_scene_name: Option<String>,
+    pub notes: String,
+}
 
 enum Import {
     Finished(Vec<Photo>, Vec<String>),
@@ -144,7 +165,50 @@ fn project() -> Survey {
 }
 
 impl SurveyPane {
+    fn cancel_photo_delete(&mut self, cx: &mut Cx) {
+        if self.pending_delete.take().is_some() {
+            self.view.widget(cx, ids!(delete_prompt)).set_visible(cx, false);
+            self.view.redraw(cx);
+        }
+    }
+
+    fn request_photo_delete(&mut self, cx: &mut Cx) {
+        let Some(photo) = self.photos.get(self.index) else { return };
+        self.pending_delete = Some(photo.id.clone());
+        self.view.label(cx, ids!(delete_message)).set_text(
+            cx,
+            &tr(&format!(
+                "Delete “{}” from this project? The original file and existing assets will be kept.",
+                photo.filename
+            )),
+        );
+        self.view.widget(cx, ids!(delete_prompt)).set_visible(cx, true);
+        self.view.redraw(cx);
+    }
+
+    fn confirm_photo_delete(&mut self, cx: &mut Cx) {
+        let Some(id) = self.pending_delete.clone() else { return };
+        self.cancel_photo_delete(cx);
+        let Some(photo) = self.photos.get(self.index).filter(|p| p.id == id) else {
+            return;
+        };
+        let result = self.view.label(cx, ids!(import_result));
+        if self.editor.suggestion_pending() {
+            result.set_text(cx, &tr("Wait for photo analysis to finish before deleting."));
+            return;
+        }
+        if let Err(err) = project().delete_photo(photo) {
+            result.set_text(cx, &tr(&format!("Could not delete photo. {err}")));
+            return;
+        }
+        self.photos.remove(self.index);
+        self.index = self.index.min(self.photos.len().saturating_sub(1));
+        result.set_text(cx, &tr("Photo deleted from the project."));
+        self.show(cx);
+    }
+
     fn show(&mut self, cx: &mut Cx) {
+        self.cancel_photo_delete(cx);
         self.update_scale_context(cx);
         self.view
             .widget(cx, ids!(thumb_bar))
@@ -156,18 +220,15 @@ impl SurveyPane {
             let tile = self.view.widget(cx, id);
             let photo = self.photos.get(self.index / 3 * 3 + offset);
             tile.set_visible(cx, photo.is_some());
+            let thumb = VideoPlayerWidgetRefExt::as_video_player(&tile.widget(cx, ids!(thumb)));
             if let Some(photo) = photo {
                 tile.button(cx, ids!(select)).set_text(cx, &photo.filename);
                 if let Ok(rgb) = project().preview(photo, true) {
-                    VideoPlayerWidgetRefExt::as_video_player(&tile.widget(cx, ids!(thumb)))
-                        .set_frame(
-                            cx,
-                            rgb.width() as usize,
-                            rgb.height() as usize,
-                            rgb.as_raw(),
-                        );
+                    thumb.set_frame(cx, rgb.width() as usize, rgb.height() as usize, rgb.as_raw());
+                    continue;
                 }
             }
+            thumb.clear(cx);
         }
         self.view
             .button(cx, ids!(previous_photo))
@@ -182,8 +243,10 @@ impl SurveyPane {
         let player =
             VideoPlayerWidgetRefExt::as_video_player(&self.view.widget(cx, ids!(photo_canvas)));
         let has_photo = self.photos.get(self.index).is_some();
+        self.view.button(cx, ids!(delete_photo)).set_enabled(cx, has_photo);
         self.view.button(cx, ids!(build_photo_scene)).set_enabled(cx, has_photo);
         self.view.widget(cx, ids!(ai_photo_scene)).set_visible(cx, has_photo);
+        self.view.widget(cx, ids!(photo_map_options)).set_visible(cx, has_photo);
         let showing_geom = self.view.widget(cx, ids!(geometry_panel)).visible();
         self.view
             .widget(cx, ids!(empty_photos))
@@ -208,6 +271,8 @@ impl SurveyPane {
                 .as_ref()
                 .is_some_and(|(id, _)| id == &p.id)
             {
+                let notes = project().mapping_notes(p).unwrap_or_default();
+                self.view.text_input(cx, ids!(photo_map_notes)).set_text(cx, &notes);
                 match project().room(p) {
                     Ok(room) => self
                         .view
@@ -252,6 +317,8 @@ impl SurveyPane {
                 );
             }
         } else {
+            self.preview_cache = None;
+            self.view.text_input(cx, ids!(room_name)).set_text(cx, "");
             self.view.label(cx, ids!(file_label)).set_text(
                 cx,
                 &dorobot_studio_core::i18n::tr("Drop room or object photos here"),
@@ -260,7 +327,8 @@ impl SurveyPane {
         }
     }
 
-    fn import(&mut self, paths: Vec<PathBuf>) {
+    fn import(&mut self, cx: &mut Cx, paths: Vec<PathBuf>) {
+        self.cancel_photo_delete(cx);
         let sender = self
             .queue
             .get_or_insert_with(|| {
@@ -295,17 +363,25 @@ impl Widget for SurveyPane {
             for action in actions {
                 if let Some(FileDialogAction::FileSelected { id, paths }) = action.downcast_ref() {
                     if *id == PICK_PHOTOS {
-                        self.import(paths.clone());
+                        self.import(cx, paths.clone());
                     }
                 }
             }
         }
         if !self.view.visible {
+            self.cancel_photo_delete(cx);
             // Room from photo in the Layout view adds photographs too: list them again when shown.
             self.stale = true;
             return;
         }
         let actions = cx.capture_actions(|cx| self.view.handle_event(cx, event, scope));
+        if self.view.button(cx, ids!(cancel_delete)).clicked(&actions) {
+            self.cancel_photo_delete(cx);
+        } else if self.view.button(cx, ids!(confirm_delete)).clicked(&actions) {
+            self.confirm_photo_delete(cx);
+        } else if self.view.button(cx, ids!(delete_photo)).clicked(&actions) {
+            self.request_photo_delete(cx);
+        }
         for (offset, id) in [ids!(thumb0) as &[LiveId], ids!(thumb1), ids!(thumb2)]
             .iter()
             .enumerate()
@@ -343,7 +419,28 @@ impl Widget for SurveyPane {
         let use_ai = self.view.button(cx, ids!(ai_photo_scene)).clicked(&actions);
         if use_ai || self.view.button(cx, ids!(build_photo_scene)).clicked(&actions) {
             if let Some(photo) = self.photos.get(self.index) {
-                cx.action(ModelSelectedPhoto(project().original_path(photo), use_ai));
+                let ai_scene_name = use_ai.then(|| {
+                    let room = self.view.text_input(cx, ids!(room_name)).text();
+                    let title = if room.trim().is_empty() {
+                        std::path::Path::new(&photo.filename)
+                            .file_stem().and_then(|s| s.to_str()).unwrap_or("Photo").trim()
+                    } else {
+                        room.trim()
+                    };
+                    title.chars().take(64).collect::<String>()
+                });
+                let notes = self.view.text_input(cx, ids!(photo_map_notes)).text();
+                if use_ai {
+                    if let Err(error) = project().save_mapping_notes(photo, notes.trim()) {
+                        self.view.label(cx, ids!(import_result)).set_text(cx, &error.to_string());
+                        return;
+                    }
+                }
+                cx.action(ModelSelectedPhoto {
+                    path: project().original_path(photo),
+                    ai_scene_name,
+                    notes: notes.trim().to_owned(),
+                });
             }
         }
         self.handle_editor(cx, event, &actions);
@@ -369,12 +466,13 @@ impl Widget for SurveyPane {
                     })
                     .collect();
                 if !paths.is_empty() {
-                    self.import(paths);
+                    self.import(cx, paths);
                 }
             }
             _ => {}
         }
         if self.view.button(cx, ids!(pick)).clicked(&actions) {
+            self.cancel_photo_delete(cx);
             cx.open_select_file_dialog(
                 FileDialog::new()
                     .set_id(PICK_PHOTOS)
@@ -438,6 +536,7 @@ impl Widget for SurveyPane {
             self.show(cx);
         } else if self.applied_lang_rev != lang_rev {
             self.applied_lang_rev = lang_rev;
+            self.cancel_photo_delete(cx);
             self.show_photo(cx);
         }
         if self.stale && self.view.visible {

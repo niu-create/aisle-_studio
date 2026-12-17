@@ -9,6 +9,7 @@ use std::{
 };
 
 mod preview;
+mod video;
 mod worker;
 use preview::LayoutPreview;
 use worker::WorkerSelection;
@@ -85,10 +86,11 @@ script_mod! {
                     Line{exp_rule := AisleChoice{width:Fill} exp_rule_toggle := Tool{text:"Enable range"}}
                     exp_rule_info := Text{}
                 }
-                Text{text:"Recording channels"}
+                Line{Label{text:"3D video"} exp_cameras := AisleChoice{width:Fill} exp_video_limit := Field{visible:false width:68 text:"3" empty_text:"N"}}
+                exp_video_hint := Text{visible:false text:"Failed trials keep their video and do not count toward N. Later trials still run without video."}
+                Line{Text{text:"Recording channels"} exp_inherit := Tool{text:"Use batch defaults"}}
                 exp_scope := AisleChoice{width:Fill}
                 Line{exp_trace := Tool{text:"Robot trace · off"} exp_history := Tool{text:"Agent history · off"}}
-                Line{exp_cameras := Tool{text:"Record cameras · on"} exp_inherit := Tool{text:"Use batch defaults"}}
                 Text{text:"Custom feature and runtime binding"}
                 exp_features := AisleChoice{width:Fill}
                 Line{Label{text:"Name"} exp_feature := Field{empty_text:"Parameter name"}}
@@ -217,6 +219,7 @@ fn sampled_label(name: &str, sample: &Value) -> String {
 /// which optional recordings exist.
 fn native_trial_record(row: &mut Value, trial: &Path, finished: bool) {
     let result = json_file(&trial.join("result.json")).ok().filter(|_| finished);
+    row["video_frames"] = json!(video::recorded_frames(trial, result.as_ref(), row["record_video"] == true));
     if let Some(result) = &result {
         row["outcome"] = json!({
             "passed": result["task_success"] == true,
@@ -492,6 +495,12 @@ impl ExperimentPane {
             cfg["base_seed"].to_string()
         };
         self.set(cx, ids!(exp_seed), &seed);
+        let (choice, limit) = video::form(cfg);
+        let videos = self.view.drop_down(cx, ids!(exp_cameras));
+        videos.set_labels(cx, dorobot_studio_core::i18n::tr_list(&video::CHOICES));
+        videos.set_selected_item(cx, choice);
+        self.set(cx, ids!(exp_video_limit), &limit.to_string());
+        self.show_video_limit(cx, choice);
         self.scopes(cx);
         self.channels(cx);
         self.feature_names(cx);
@@ -612,14 +621,10 @@ impl ExperimentPane {
                 .button(cx, id)
                 .set_text(cx, &format!("{label} · {}", if v { "on" } else { "off" }));
         }
-        self.view.button(cx, ids!(exp_cameras)).set_text(
-            cx,
-            if self.config["record_cameras"] == false {
-                "Record cameras · off"
-            } else {
-                "Record cameras · on"
-            },
-        );
+    }
+    fn show_video_limit(&self, cx: &mut Cx, choice: usize) {
+        self.view.widget(cx, ids!(exp_video_limit)).set_visible(cx, matches!(choice, video::FIRST | video::SUCCESS));
+        self.view.widget(cx, ids!(exp_video_hint)).set_visible(cx, choice == video::SUCCESS);
     }
     fn feature_names(&self, cx: &mut Cx) {
         let items = std::iter::once("New feature".to_string())
@@ -649,6 +654,7 @@ impl ExperimentPane {
             .filter(|n| (1..=10000).contains(n))
             .ok_or("Enter 1–10000 repetitions")?;
         cfg["repeat_count"] = count.into();
+        video::configure(&mut cfg, self.sel(cx, ids!(exp_cameras)), &self.field(cx, ids!(exp_video_limit)))?;
         let mode = MODES[self.sel(cx, ids!(exp_seed_mode))];
         cfg["seed_mode"] = mode.into();
         let raw = self.field(cx, ids!(exp_seed));
@@ -797,9 +803,10 @@ impl ExperimentPane {
         self.view.label(cx, ids!(exp_summary)).set_text(
             cx,
             &format!(
-                "{}   ·   {} repetitions",
+                "{}   ·   {} repetitions{}",
                 self.job["configuration"]["name"].as_str().unwrap_or(""),
-                rows.len()
+                rows.len(),
+                video::progress(&self.job)
             ),
         );
         let lines = rows
@@ -1107,6 +1114,9 @@ impl ExperimentPane {
                             SignalToUI::set_ui_signal();
                             continue;
                         }
+                        let record_video = video::should_record(&doc, idx);
+                        doc["repetitions"][idx]["record_video"] = json!(record_video);
+                        doc["repetitions"][idx]["video_frames"] = json!(0);
                         doc["repetitions"][idx]["status"] = json!("running");
                         let _ = atomic_write_batch(&batch_file, &doc);
                         SignalToUI::set_ui_signal();
@@ -1173,9 +1183,6 @@ impl ExperimentPane {
                             let p = root().join("nexus-env.json");
                             p.is_file().then_some(p)
                         };
-                        let record_video = doc["configuration"]["record_cameras"]
-                            .as_bool()
-                            .unwrap_or(true);
                         let stop = std::sync::Arc::new(dorobot_nexus_native::SimCancel::default());
                         let req = dorobot_nexus_native::NativeSimRequest {
                             robot,
@@ -1446,9 +1453,9 @@ impl ExperimentPane {
             self.note(cx, "Updated runtime features");
             return Ok(());
         }
-        if clicked!(ids!(exp_cameras)) {
-            self.config["record_cameras"] = json!(self.config["record_cameras"] != true);
-            self.channels(cx);
+        if let Some(choice) = self.view.drop_down(cx, ids!(exp_cameras)).selected(a) {
+            self.show_video_limit(cx, choice);
+            self.view.redraw(cx);
             return Ok(());
         }
         for (button, key) in [
@@ -1647,6 +1654,11 @@ impl ExperimentPane {
                     if let Some(row) = doc["repetitions"].get_mut(self.selected) {
                         row["status"] = json!("planned");
                         row["reason"] = json!("Queued for retry");
+                        if let Some(fields) = row.as_object_mut() {
+                            for key in ["record_video", "video_frames", "outcome", "task_success", "backend"] {
+                                fields.remove(key);
+                            }
+                        }
                     }
                     atomic_write_batch(&batch_file, &doc)?;
                     self.supervise(&folder)?;
@@ -1714,8 +1726,8 @@ impl Widget for ExperimentPane {
                     let trace = if r["recording"]["robot_trace"] == true { "on" } else { "off" };
                     let hist = if r["recording"]["agent_history"] == true { "on" } else { "off" };
                     let label = format!(
-                        "#{}   ·   Seed {}   ·   Trace {}   ·   History {}",
-                        r["repetition"], r["seed"], trace, hist
+                        "#{}   ·   Seed {}{}   ·   Trace {}   ·   History {}",
+                        r["repetition"], r["seed"], video::indicator(r), trace, hist
                     );
                     let light = dorobot_studio_core::ui::frame::light_mode();
                     let mut btn = row.widget(cx, ids!(row_btn));

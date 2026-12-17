@@ -400,6 +400,33 @@ impl Panel {
         );
     }
 
+    fn show_photo_progress(&self, cx: &mut Cx, stage: scene_editor::PhotoMapStage, elapsed: std::time::Duration) {
+        use dorobot_studio_core::i18n::tr;
+        use scene_editor::PhotoMapStage;
+
+        // The model provides no percentage. Sweep while waiting. After that,
+        // count each placed object and reserve one operation for the scene save.
+        let (caption, value) = match stage {
+            PhotoMapStage::Recognizing => (format!("1/3  {}", tr("Analyzing photo with AI")), -1.0),
+            PhotoMapStage::Building { done, total } => (
+                format!("2/3  {}  {done}/{total}", tr("Building 3D scene")),
+                done as f64 / (total + 1) as f64,
+            ),
+            PhotoMapStage::Saving { total } => (
+                format!("3/3  {}", tr("Saving scene")),
+                total as f64 / (total + 1) as f64,
+            ),
+        };
+        let seconds = elapsed.as_secs();
+        self.label(cx, ids!(project_survey.photo_map_stage), &caption);
+        self.label(cx, ids!(project_survey.photo_map_elapsed),
+            &format!("{} {:02}:{:02}", tr("Elapsed"), seconds / 60, seconds % 60));
+        let bar = self.root.progress_bar(cx, ids!(project_survey.photo_map_meter));
+        if bar.value() != value {
+            bar.set_value(cx, value);
+        }
+    }
+
     pub(crate) fn sync_scene(
         &mut self,
         cx: &mut Cx,
@@ -410,7 +437,22 @@ impl Panel {
         _transfer: bool,
         _mobile: bool,
     ) {
-        if self.root.scene_editor_pane(cx, ids!(composer)).take_open_request() {
+        // The editor is hidden while the photograph is being processed. Collect
+        // the result here, including when the user returns from another page.
+        let editor = self.root.scene_editor_pane(cx, ids!(composer));
+        if let Some((message, opened)) = editor.finish_photo_map(cx) {
+            self.photo_map_status(cx, &message, false);
+            if opened && self.survey_open {
+                self.composer_open = true;
+                self.survey_open = false;
+            }
+        }
+        if self.survey_open {
+            if let Some((stage, elapsed)) = editor.photo_map_progress() {
+                self.show_photo_progress(cx, stage, elapsed);
+            }
+        }
+        if editor.take_open_request() {
             self.composer_open = true;
             self.survey_open = false;
         }

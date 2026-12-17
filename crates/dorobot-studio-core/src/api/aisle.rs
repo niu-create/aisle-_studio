@@ -1,5 +1,6 @@
 //! Local simulation jobs shared by the four AISLE Studio panels.
 mod room_pair;
+mod floor_pair;
 pub use dorobot_nexus_native::{LiveCadenceBasis, LiveViewControl, LiveViewMode, SimViewWindow};
 mod fleet_watch;
 pub const MIN_ENV_OBJECT_EXTENT_M: f64 = 0.00001;
@@ -1861,8 +1862,15 @@ impl Workbench {
                         // Python worker does it; checked first, so nothing is prepared without it.
                         let spec_skill =
                             lock_selected_skill(&skill_studio, &skill_state, &skill_robot)?;
+                        let floor_goals = if robot.eq_ignore_ascii_case("Nano") {
+                            floor_pair::resolve(&task, active_bound.as_ref().map(|(_, p)| p.as_path()))?
+                        } else {
+                            None
+                        };
                         if planner == Planner::Reference {
-                            if is_nano_pickup {
+                            if let Some(goals) = floor_goals {
+                                floor_pair::prepare(&run_dir, &urdf_path, &task, &provider, goals, None)?;
+                            } else if is_nano_pickup {
                                 dorobot_nexus_native::prepare_pickup_controller(
                                     &robot,
                                     &urdf_path,
@@ -1925,7 +1933,12 @@ impl Workbench {
                                 format!("prior_result={res}\nprior_controller={prev_ctrl}")
                             })
                             .unwrap_or_else(|| "none (first synthesis)".into());
-                        if is_nano_pickup {
+                        if is_nano_pickup || floor_goals.is_some() {
+                            let instruction = if floor_goals.is_some() {
+                                "Fixed floor destinations are specified by the user. Return 白色方块 and 黑块 in that order and no target_surfaces. Do not substitute a table or a platform."
+                            } else {
+                                "Select the ordered target_objects to pick up and target_surfaces to place them on."
+                            };
                             let bound_objs_json = serde_json::to_string(&bound_objects)
                                 .unwrap_or_else(|_| "[]".into());
                             let bound_surfs_json = serde_json::to_string(&bound_surfaces)
@@ -1936,7 +1949,7 @@ impl Workbench {
                                  Bound scene target objects: {bound_objs_json}\n\
                                  Bound scene target surfaces: {bound_surfs_json}\n\
                                  Prior trial feedback:\n{feedback_summary}\n\
-                                 Select the ordered target_objects to pick up and target_surfaces to place them on.\n\
+                                 {instruction}\n\
                                  Respond with ONLY a single JSON object (no markdown): \
                                  {{\"kind\":\"table-transfer\",\"target_objects\":[\"...\"],\"target_surfaces\":[\"...\"],\"rationale\":\"<1 sentence>\"}}"
                             );
@@ -1951,6 +1964,11 @@ impl Workbench {
                             )
                             .map_err(|e| e.to_string());
                             let proposal = pickup_agent_proposal(reply)?;
+                            if let Some(goals) = floor_goals {
+                                floor_pair::prepare(&run_dir, &urdf_path, &task, profile.runtime.default_binary(), goals, proposal.rationale)?;
+                                attach_camera_profile(&run_dir, spec_skill);
+                                return Ok(());
+                            }
                             let objs = if proposal.target_objects.is_empty() {
                                 bound_objects
                             } else {
@@ -2152,6 +2170,11 @@ impl Workbench {
                     },
                     None => None,
                 };
+                match self.run_floor_pair(&out_dir, bound_scene_path.as_deref(), &controller_path, running_status) {
+                    Ok(true) => return Some(Ok(())),
+                    Err(e) => return Some(Err(e)),
+                    Ok(false) => {}
+                }
                 if let Err(e) = fs::create_dir_all(&out_dir) {
                     return Some(Err(e));
                 }
@@ -2407,12 +2430,27 @@ impl Workbench {
         }
     }
     pub fn can_generate_skill(&self) -> bool {
+        // A current run can always be exported as a read-only simulation reference.
+        // The historical data picker has its own, narrower compatibility rules.
         self.selected.is_some() && self.evidence["task_success"] == true
-            && self.evidence["task_mode"] != "cylinder_into_box"
-            && matches!(self.evidence["kind"].as_str(), Some(
-                "nano-right-fixed-transfer" | "nano-left-scene-transfer" |
-                "nano-right-scene-transfer" | "nano-room-mobile-pick" | "nano-room-stationary-pick"
-            ))
+    }
+
+    pub fn can_choose_skill_data(&self) -> bool {
+        if !self.can_generate_skill() {
+            return false;
+        }
+        match self.evidence["task_mode"].as_str() {
+            Some("dual_transfer") => false,
+            Some("pair_transfer" | "stack_transfer") => {
+                self.evidence["placement"] != "two_fixed_floor_targets"
+                    && self.selected.as_ref().is_some_and(|p| p.join("pair-reference-runs.json").is_file())
+            }
+            _ => self.evidence["frame"] == "base_link" && match self.evidence["kind"].as_str() {
+                Some("nano-right-fixed-transfer" | "nano-left-scene-transfer" | "nano-right-scene-transfer") => true,
+                Some("nano-room-mobile-pick" | "nano-room-stationary-pick") => self.evidence["task_mode"] == "lift_hold",
+                _ => false,
+            }
+        }
     }
 
     pub fn generating_skill(&self) -> bool {
@@ -2422,7 +2460,10 @@ impl Workbench {
     fn generate_skill(&mut self, choose: bool) -> io::Result<()> {
         if self.busy() { return Err(io::Error::other("Another job is running")); }
         if !self.can_generate_skill() {
-            return Err(io::Error::other("Select a successful Nano grasp trial"));
+            return Err(io::Error::other("Select a successful simulation trial"));
+        }
+        if choose && !self.can_choose_skill_data() {
+            return Err(io::Error::other("Only the current run can be exported for this task"));
         }
         self.skill_package = None;
         let trial = self.selected.as_ref().unwrap();
@@ -2457,7 +2498,7 @@ impl Workbench {
         self.job = Some(Job {
             runner: JobRunner::Subprocess(child), dir, op: "skill", last: Instant::now(),
         });
-        self.status = "Generating Nano Skill…".into();
+        self.status = "Generating Skill…".into();
         Ok(())
     }
 
@@ -3883,6 +3924,29 @@ fn evaluate_native_cohort(archive: &Path, baseline: Option<&Path>, out_dir: &Pat
         serde_json::to_string_pretty(&doc).map_err(io::Error::other)?,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn skill_export_depends_on_selected_success_not_task_type_or_video() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = Workbench::with_root(tmp.path().to_owned());
+    w.evidence = serde_json::json!({"task_success":true});
+    assert!(!w.can_generate_skill());
+    w.selected = Some(tmp.path().to_owned());
+    for mode in ["cylinder_into_box", "pair_transfer", "joint-inspection", "new-task"] {
+        w.evidence = serde_json::json!({"task_success":true, "task_mode":mode, "video_frames":0});
+        assert!(w.can_generate_skill());
+        assert!(!w.can_choose_skill_data());
+    }
+    w.evidence = serde_json::json!({"task_success":true, "kind":"nano-room-mobile-pick",
+        "frame":"base_link", "task_mode":"lift_hold"});
+    assert!(w.can_choose_skill_data());
+    for status in [serde_json::json!(false), serde_json::json!(null), serde_json::json!("true")] {
+        w.evidence["task_success"] = status;
+        assert!(!w.can_generate_skill());
+        assert!(!w.can_choose_skill_data());
+    }
 }
 
 #[cfg(all(test, unix))]
