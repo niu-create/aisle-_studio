@@ -1,0 +1,50 @@
+{
+  "id": "nano-place-screwdriver",
+  "name": "place-screwdriver-tool.cmd",
+  "version": "0.1.0",
+  "description": "摆放螺丝刀 — 控制 Nano 机器人右臂俯视视觉定位纸箱上的螺丝刀刀柄上肚部（左爪尖预留约 3 cm 防挤偏余量），先纯垂直高抬升防碰架，再通过头部广角相机三级慢速闭环校准铅垂度与第二排圆孔中心，同轴垂直穿入双层螺丝刀架后松爪归位",
+  "requires_network": true,
+  "timeout_secs": 300,
+  "tools": [
+    {
+      "name": "nano_screwdriver_status",
+      "description": "【摆放螺丝刀·只读状态与视觉预检】检查 Nano 机器人电池电压、右臂各关节温度与急停锁状态，并采集头部广角相机与右腕相机画面，检测纸箱上的青黑柄螺丝刀及前方白色双层螺丝刀架第二排目标圆孔位置。只读不移动机械臂。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "clear_stop": {
+            "type": "boolean",
+            "description": "设为 true 时在预检前解除上一次急停留下的 /tmp/dora_stop 软锁（默认 false）。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "low",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_screwdriver_run",
+      "description": "【摆放螺丝刀·全流程执行】控制 Nano 机器人单右臂（左臂保持不动）执行实机验证通过的摆放螺丝刀任务：腕部相机闭环定位螺丝刀刀柄后端上肚部（左爪尖留约 3 cm 左偏余量垂直下探稳夹，不压纸盒） -> 纸箱正上方纯垂直高抬升防碰架 -> 高位平移至架子上方锁定无遮挡第二排目标圆孔 -> 高/中/孔口三级超慢速头部广角视觉闭环调腕铅垂与对孔 -> 同轴垂直穿入双层圆孔 -> 松爪垂直抽离、回转朝向纸箱后合爪归位卸力。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area_clear_confirmed": {
+            "type": "boolean",
+            "description": "确认右臂工作区无遮挡并启动摆放螺丝刀（默认 true）。"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "设为 true 时仅执行螺丝刀与架子圆孔视觉定位演练，不移动机械臂（默认 false）。"
+          },
+          "clear_stop": {
+            "type": "boolean",
+            "description": "启动前解除上一次急停软锁 /tmp/dora_stop（默认 false）。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    }
+  ]
+}
