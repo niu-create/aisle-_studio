@@ -16,6 +16,7 @@ if not exist "%CODEX_RESOURCES%\codex.exe" for /f "usebackq delims=" %%P in (`po
 if exist "%CODEX_RESOURCES%\codex.exe" set "PATH=%CODEX_RESOURCES%;%PATH%"
 cd /d "%BASE%"
 if exist "%BASE%skills\nano-place-screwdriver\install_to_octos.cmd" call "%BASE%skills\nano-place-screwdriver\install_to_octos.cmd" -Silent
+if exist "%BASE%skills\nano-block-to-cup\install_to_octos.cmd" call "%BASE%skills\nano-block-to-cup\install_to_octos.cmd" -Silent
 if not exist "%BASE%app\aisle-studio.exe" (echo AISLE Studio executable is missing & pause & exit /b 1)
 if not exist "%DOROBOT_AISLE_PYTHON%" (echo AISLE Python environment is missing & pause & exit /b 1)
 start "AISLE Studio" "%BASE%app\aisle-studio.exe"

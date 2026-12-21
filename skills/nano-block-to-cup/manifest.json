@@ -1,0 +1,102 @@
+{
+  "id": "nano-block-to-cup",
+  "name": "block-to-cup-tool.cmd",
+  "version": "0.2.0",
+  "description": "木桌抓方块放纸杯 — 控制 Nano 机器人右臂协同左臂侧视相机从前方小木桌无碰桌夹取黑色物块，全向底盘回正车身平滑移动至左侧抽屉柜前，双摄闭环微调对准杯口并将物块精准放入纸杯内",
+  "requires_network": true,
+  "timeout_secs": 300,
+  "tools": [
+    {
+      "name": "nano_block_to_cup_status",
+      "description": "【抓方块放纸杯·只读状态预检】读取 Nano 机器人电池电压、舵机温度、左右双臂当前关节角、激光雷达前方净空，并采集头部、右腕、左腕三路相机快照（绝不驱动车轮或机械臂）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "clear_stop": {
+            "type": "boolean",
+            "description": "设为 true 时在预检前解除上一次急停留下的 /tmp/dora_stop 软锁（默认 false）。"
+          },
+          "robot_ip": {
+            "type": "string",
+            "description": "可选：指定目标 Nano 机器人的局域网 IP（未传时自动读取本地配置或默认地址）。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "low",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_block_to_cup_run",
+      "description": "【抓方块放纸杯·完整全流程执行】一句话启动完整任务：右臂协同左臂侧视摄像头从前方小木桌无碰桌精准夹取 3x2x3cm 黑色物块并复核桌面清空 -> 后退脱离木桌、左转并通过激光雷达 RANSAC 拟合后墙回正车身 -> 纯单轴无偏航滑移至左侧抽屉柜正前方保持安全间距 -> 头部 3D 射线与右腕俯视双摄闭环微调对准纸杯正中心 -> 贴近杯口轻放使方块落入杯底 -> 高弧线安全收臂卸力。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area_clear_confirmed": {
+            "type": "boolean",
+            "description": "确认现场无障碍直接启动完整抓取+导航+投杯流程（默认 true）。"
+          },
+          "clear_stop": {
+            "type": "boolean",
+            "description": "启动前解除上一次急停软锁 /tmp/dora_stop（默认 false）。"
+          },
+          "robot_ip": {
+            "type": "string",
+            "description": "可选：指定目标 Nano 机器人的局域网 IP。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_block_to_cup_pick",
+      "description": "【抓方块放纸杯·仅执行木桌抓方块】仅执行第一阶段：协同右腕俯视相机与左臂侧视辅助相机从前方小木桌精准夹取黑色物块（不碰桌面、防空抓自动复核重抓），夹稳后收回持物姿态并保持夹爪力矩。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area_clear_confirmed": {
+            "type": "boolean",
+            "description": "确认现场无障碍启动木桌抓取（默认 true）。"
+          },
+          "clear_stop": {
+            "type": "boolean",
+            "description": "启动前解除急停软锁 /tmp/dora_stop（默认 false）。"
+          },
+          "robot_ip": {
+            "type": "string",
+            "description": "可选：指定目标 Nano 机器人的局域网 IP。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_block_to_cup_place",
+      "description": "【抓方块放纸杯·仅执行柜前放纸杯】仅执行第二阶段：当黑色物块已在右臂夹爪中且机器人位于抽屉柜前方时，直接展开至高观测位，通过头部与右腕双摄闭环微调对准纸杯中心，贴近杯口将物块放入纸杯内并安全收臂卸力。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area_clear_confirmed": {
+            "type": "boolean",
+            "description": "确认现场无障碍启动杯口闭环放置（默认 true）。"
+          },
+          "clear_stop": {
+            "type": "boolean",
+            "description": "启动前解除急停软锁 /tmp/dora_stop（默认 false）。"
+          },
+          "robot_ip": {
+            "type": "string",
+            "description": "可选：指定目标 Nano 机器人的局域网 IP。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    }
+  ]
+}
