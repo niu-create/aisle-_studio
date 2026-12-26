@@ -1,0 +1,5 @@
+{
+  "robot_ip": "192.168.1.217",
+  "robot_user": "HwHiAiUser",
+  "robot_password": "REPLACE_WITH_ROBOT_SSH_PASSWORD"
+}

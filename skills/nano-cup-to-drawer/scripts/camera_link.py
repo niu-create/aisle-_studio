@@ -1,0 +1,108 @@
+"""Serve the existing TidySort frame API for one session, with no motor access."""
+import contextlib
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+from inspect_scene import probe, read, ac
+
+PAUSE = """set -eu
+cd "$HOME/dora-stream"
+pid=$(cat stream.pid)
+case "$pid" in ''|*[!0-9]*) exit 2;; esac
+test "$pid" -gt 1
+test "$(readlink -f /proc/$pid/cwd)" = "$PWD"
+grep -zFxq "$PWD/streamer.py" /proc/$pid/cmdline
+test -x ./start.sh || test -r ./start.sh
+dev=$(readlink -f /dev/v4l/by-id/usb-JoyandAI_JYU2C-2083_JYU2C-2083-2609056-video-index0)
+fuser "$dev" 2>/dev/null | tr ' ' '\\n' | grep -Fxq "$pid"
+kill -TERM "$pid"
+"""
+RESUME = """cd ~/dora-stream && bash start.sh && sleep 3 && curl --noproxy '*' -fsS --max-time 4 http://127.0.0.1:8890/state.json | python3 -c "import sys,json; print(json.load(sys.stdin)['head'])" """
+
+
+@contextlib.contextmanager
+def cameras(cl):
+    info=json.loads(read(cl,probe.COMMAND))
+    left=info['video_links'][probe.WRIST.replace('2609080','2609056')]
+    paused=False
+    if info['cameras'][left]['busy']:
+        read(cl,PAUSE)
+        paused=True
+    try:
+        if paused:
+            time.sleep(1)
+        yield
+    finally:
+        if paused:
+            print('preview restored',read(cl,RESUME).decode(),flush=True)
+
+
+def capture(cl,slot,sn,cache,stop,channels,seconds):
+    cmd=probe.CAMERA.replace('2609080',sn).split('exec timeout')[0]
+    cmd+=f'exec timeout {seconds} ffmpeg -nostdin -loglevel error -f v4l2 -input_format mjpeg -video_size 640x480 -i "$dev" -c:v copy -f mjpeg pipe:1'
+    _,out,err=cl.exec_command(cmd,timeout=6)
+    channels.append(out.channel)
+    buffer=bytearray()
+    seq=0
+    while not stop.is_set():
+        data=out.channel.recv(65536)
+        if not data:
+            if not stop.is_set():
+                print('stream ended',slot,err.read().decode(errors='replace')[-180:],flush=True)
+            return
+        buffer.extend(data)
+        while True:
+            end=buffer.find(b'\xff\xd9')
+            if end<0: break
+            start=buffer.find(b'\xff\xd8')
+            if 0<=start<end:
+                seq+=1
+                cache[slot]=(time.monotonic(),seq,bytes(buffer[start:end+2]))
+            del buffer[:end+2]
+        if len(buffer)>2000000:
+            raise ValueError('invalid MJPEG')
+
+
+@contextlib.contextmanager
+def preview(seconds=35):
+    url=urlsplit(ac.mcl.cam_preview_base())
+    if (url.hostname,url.port)!=('127.0.0.1',18765) or not url.path.strip('/'):
+        raise RuntimeError('expected the local camera route')
+    paths={url.path+'/frame/'+str(k):k for k in (6,14)}
+    cache={}
+    stop=threading.Event()
+    channels=[]
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def do_GET(self):
+            frame=cache.get(paths.get(self.path))
+            if not frame or time.monotonic()-frame[0]>.45:
+                self.send_error(503)
+                return
+            _,seq,jpeg=frame
+            self.send_response(200)
+            self.send_header('Content-Type','image/jpeg')
+            self.send_header('Content-Length',str(len(jpeg)))
+            self.send_header('X-Frame',str(seq))
+            self.end_headers()
+            self.wfile.write(jpeg)
+    with ThreadingHTTPServer(('127.0.0.1',18765),Handler) as server, probe.pinned_connection() as cl, cameras(cl):
+        workers=[threading.Thread(target=capture,args=(cl,k,s,cache,stop,channels,seconds),daemon=True)
+                 for k,s in [(6,'2609078'),(14,'2609080')]]
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        try:
+            for w in workers:w.start()
+            deadline=time.monotonic()+7
+            while time.monotonic()<deadline:
+                if len(cache)==2 and all(f[1]>8 and time.monotonic()-f[0]<.45 for f in cache.values()):break
+                time.sleep(.05)
+            else:raise RuntimeError('missing stream, active slots '+str(list(cache)))
+            yield
+        finally:
+            stop.set()
+            server.shutdown()
+            for ch in channels:ch.close()
+            for w in workers:w.join(1)
+            time.sleep(.5)

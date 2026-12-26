@@ -1,0 +1,115 @@
+{
+  "id": "nano-cup-to-drawer",
+  "display_name": "把纸杯放到抽屉里",
+  "name": "cup-to-drawer-tool.cmd",
+  "version": "0.1.0",
+  "description": "把纸杯放到抽屉里 — 控制 Nano 双臂全向移动机器人完成五阶段任务：左臂从前方小木桌无碰桌夹取黑色方块，右臂轻夹桌面纸杯底部，左臂高抬对准杯口将黑色方块放入纸杯内，全向底盘主动视觉跟踪导航对正左侧双层抽屉柜，左臂夹住上层把手拉开抽屉，右臂抬高前伸将装有方块的纸杯平稳放入抽屉内，最后左臂推合抽屉归位",
+  "requires_network": true,
+  "timeout_secs": 540,
+  "tools": [
+    {
+      "name": "nano_cup_to_drawer_status",
+      "description": "【把纸杯放到抽屉里·只读状态与视觉预检】读取 Nano 机器人电池电压、双臂与云台舵机温度、急停锁状态、2D 激光雷达净空，并采集头部、右腕、左腕三路相机画面检测小木桌黑色方块、纸杯与左侧抽屉柜把手（只读不驱动底盘或机械臂）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "clear_stop": {
+            "type": "boolean",
+            "description": "设为 true 时在预检前解除上一次急停留下的 /tmp/dora_stop 软锁（默认 false）。"
+          },
+          "robot_ip": {
+            "type": "string",
+            "description": "可选：指定目标 Nano 机器人的局域网 IP（未传时自动读取环境变量、本地配置或默认 192.168.1.217）。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "low",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_cup_to_drawer_run",
+      "description": "【把纸杯放到抽屉里·完整五阶段全流程执行】一键执行实机验证通过的完整场景：1) 左臂悬停闭环无碰桌夹取木桌黑色方块 -> 2) 右臂从后方平进轻夹桌面纸杯底部 -> 3) 底盘微退后左臂高抬旋转对准杯口把黑色方块放入纸杯 -> 4) 左转并由头部云台 3D 主动跟踪双把手平滑导航对正左侧抽屉柜 -> 5) 左臂拉开上层抽屉、右臂抬高前伸把装有方块的纸杯平稳放入抽屉中央、左臂推合抽屉并双臂安全归位卸力。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area_clear_confirmed": {
+            "type": "boolean",
+            "description": "确认机器人周围工作区无障碍并启动完整流程（默认 true）。"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "设为 true 时仅执行三摄与雷达只读视觉预检，不驱动底盘与机械臂（默认 false）。"
+          },
+          "clear_stop": {
+            "type": "boolean",
+            "description": "启动前解除上一次急停软锁 /tmp/dora_stop（默认 true）。"
+          },
+          "close_drawer_after": {
+            "type": "boolean",
+            "description": "放入纸杯后是否由左臂自动推合抽屉（默认 true）。"
+          },
+          "robot_ip": {
+            "type": "string",
+            "description": "可选：指定目标 Nano 机器人的局域网 IP。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_cup_to_drawer_table_handover",
+      "description": "【把纸杯放到抽屉里·仅执行桌面双臂抓取与方块入杯（前3步）】仅执行桌面阶段：左臂夹取木桌黑色方块 -> 右臂轻夹桌面纸杯底部 -> 左臂高抬对准杯口将黑色方块放入纸杯内，完成后右臂稳持装有方块的纸杯待命。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area_clear_confirmed": {
+            "type": "boolean",
+            "description": "确认现场无障碍启动前3步桌面抓取与方块入杯（默认 true）。"
+          },
+          "clear_stop": {
+            "type": "boolean",
+            "description": "启动前解除急停软锁 /tmp/dora_stop（默认 true）。"
+          },
+          "robot_ip": {
+            "type": "string",
+            "description": "可选：指定目标 Nano 机器人的局域网 IP。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    },
+    {
+      "name": "nano_cup_to_drawer_nav_open_place",
+      "description": "【把纸杯放到抽屉里·仅执行导航对柜+拉抽屉+放纸杯+关抽屉（后2步）】当右臂已稳持纸杯时，执行主动视觉跟踪导航对正左侧抽屉柜 -> 左臂拉开上层抽屉 -> 右臂抬高前伸把纸杯平稳放入抽屉 -> 左臂推合抽屉归位。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "area_clear_confirmed": {
+            "type": "boolean",
+            "description": "确认现场无障碍启动后2步导航开抽屉放纸杯（默认 true）。"
+          },
+          "clear_stop": {
+            "type": "boolean",
+            "description": "启动前解除急停软锁 /tmp/dora_stop（默认 true）。"
+          },
+          "close_drawer_after": {
+            "type": "boolean",
+            "description": "放入纸杯后是否由左臂自动推合抽屉（默认 true）。"
+          },
+          "robot_ip": {
+            "type": "string",
+            "description": "可选：指定目标 Nano 机器人的局域网 IP。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "risk": "medium",
+      "concurrency_class": "exclusive"
+    }
+  ]
+}

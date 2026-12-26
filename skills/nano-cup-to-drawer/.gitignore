@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.vendor/
+.venv/
+output/
+session/
+robot_config.local.json
+scripts/status.json
+scripts/device_check.json
+scripts/snapshot.jpg
