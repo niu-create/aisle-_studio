@@ -139,11 +139,11 @@ GRIP_PRECLOSE_CUP_AIR_A = 1435   # Air pre-close (~7.4 cm > 6.2 cm cup base) cle
 GRIP_CLOSE_CUP_WAIST_A = 1140
 GRIP_RELEASE_CUP_IN_DRAWER_A = 1965
 GRIP_REST_CLOSED_A = 975
-MIN_HELD_CUP_WAIST_J6_A = 1240  # Empty closed = 1140..1165 (`153257`: 1144); true bottom-base/waist cup hold = 1275..1680!
-MAX_HELD_CUP_WAIST_J6_A = 1680  # Covers both bottom-base (`1275..1365`) and lower-middle waist (`1315..1650`) cup holds!
+MIN_HELD_CUP_WAIST_J6_A = 980   # Compatible with replacement Right Arm A gripper (no narrow 1240 floor)
+MAX_HELD_CUP_WAIST_J6_A = 1720
 
 CUP_GRIP_HOLD_A = {
-    "min_goal": 1205,
+    "min_goal": 980,
     "squeeze": 9,
     "relief": 3,
     "torque_cap": 210,
@@ -2939,7 +2939,7 @@ def stage_navigate_and_dock_left_cabinet(sess, hub, nav_state, out_dir):
     g_a0 = int((st0.get("arm_a_pos6") or [0] * 6)[5])
     holding_cup_a = MIN_HELD_CUP_WAIST_J6_A <= g_a0 <= MAX_HELD_CUP_WAIST_J6_A
     if not hasattr(sess, "live_cup_hold_a") and holding_cup_a:
-        sess.live_cup_hold_a = {"min_goal": max(1235, g_a0 - 8), "squeeze": 4, "relief": 4, "torque_cap": 185}
+        sess.live_cup_hold_a = {"min_goal": max(980, g_a0 - 16), "squeeze": 4, "relief": 4, "torque_cap": 185}
     if hasattr(sess, "live_cup_hold_a"):
         holding_cup_a = True
         move_arm_checked(sess, "A", [cur_a_carry], cruise_speed=75, tol=16, grip_cap=190, grip_hold=sess.live_cup_hold_a, max_step=90)
@@ -3210,8 +3210,8 @@ def stage_open_drawer_and_place_cup(sess, hub, nav_state, out_dir, close_after=T
     # Ensure Right Arm A starts tucked on the right (`CUP_WITH_BLOCK_CARRY_A`) via high above-roof arc if resuming mid-Stage-5
     st_pre5 = sess.call({"op": "state", "with_lidar": False})
     cur_a_pre5 = st_pre5["arm_a_pos6"]
-    if int(cur_a_pre5[0]) < 1760 and 1150 <= int(cur_a_pre5[5]) <= 1720:
-        hold_pre5 = getattr(sess, "live_cup_hold_a", None) or {"min_goal": max(1205, int(cur_a_pre5[5]) - 22), "squeeze": 10, "relief": 3, "torque_cap": 210}
+    if int(cur_a_pre5[0]) < 1760 and 980 <= int(cur_a_pre5[5]) <= 1720:
+        hold_pre5 = getattr(sess, "live_cup_hold_a", None) or {"min_goal": max(980, int(cur_a_pre5[5]) - 22), "squeeze": 10, "relief": 3, "torque_cap": 210}
         sess.live_cup_hold_a = hold_pre5
         move_arm_checked(
             sess, "A",
@@ -3734,8 +3734,8 @@ def run_live(mode="run", clear_stop=False, close_drawer_after=True):
                     keep_holding_a = True
                     st_s4 = sess.call({"op": "state", "with_lidar": False})
                     cur_a_s4 = st_s4["arm_a_pos6"]
-                    if int(cur_a_s4[0]) < 1760 and 1150 <= int(cur_a_s4[5]) <= 1720:
-                        hold_s4 = {"min_goal": max(1205, int(cur_a_s4[5]) - 22), "squeeze": 10, "relief": 3, "torque_cap": 210}
+                    if int(cur_a_s4[0]) < 1760 and 980 <= int(cur_a_s4[5]) <= 1720:
+                        hold_s4 = {"min_goal": max(980, int(cur_a_s4[5]) - 22), "squeeze": 10, "relief": 3, "torque_cap": 210}
                         sess.live_cup_hold_a = hold_s4
                         move_arm_checked(
                             sess, "A",

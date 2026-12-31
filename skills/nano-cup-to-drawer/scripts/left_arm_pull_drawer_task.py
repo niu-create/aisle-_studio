@@ -858,10 +858,10 @@ def execute_left_arm_clamp_and_pull_drawer(
     arm_a_aux_moved = False
     cur_a6_full = list(st0.get("arm_a_pos6", orig_arm_a_pos6))
     cur_a5 = cur_a6_full[:5]
-    holding_cup_a_now = (len(cur_a6_full) >= 6 and 1150 <= int(cur_a6_full[5]) <= 1720)
+    holding_cup_a_now = (len(cur_a6_full) >= 6 and 980 <= int(cur_a6_full[5]) <= 1720)
     cup_hold_a_cfg = getattr(sess, "live_cup_hold_a", None)
     if holding_cup_a_now and cup_hold_a_cfg is None:
-        cup_hold_a_cfg = {"min_goal": max(1235, int(cur_a6_full[5]) - 8), "squeeze": 4, "relief": 4, "torque_cap": 185}
+        cup_hold_a_cfg = {"min_goal": max(980, int(cur_a6_full[5]) - 12), "squeeze": 4, "relief": 4, "torque_cap": 185}
     if allow_right_arm_aux and "arm_a_pos6" in st0:
         aux_pose_info = solve_rwrist_aux_watch_pose_a([xh_raw, yh_raw, zh_raw], cur_arm_a_pos6=cur_a6_full)
         if aux_pose_info is not None:

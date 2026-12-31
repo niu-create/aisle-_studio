@@ -32,7 +32,15 @@ for sn in 2609056 2609068 2609078 2609080; do
     pkill -TERM -f "ffmpeg.*$dev" >/dev/null 2>&1 || true
   fi
 done
-for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  if ! pgrep -f "[o]nboard_tricamera_server.py" >/dev/null 2>&1; then break; fi
+  sleep 0.1
+done
+if pgrep -f "[o]nboard_tricamera_server.py" >/dev/null 2>&1; then
+  pkill -KILL -f "[o]nboard_tricamera_server.py" >/dev/null 2>&1 || true
+  sleep 0.2
+fi
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   busy_any=0
   for d in $devs; do
     if fuser "$d" >/dev/null 2>&1; then busy_any=1; break; fi
@@ -62,25 +70,12 @@ echo "no-preview-daemon"
 
 @contextlib.contextmanager
 def cameras(cl):
-    info=json.loads(read(cl,probe.COMMAND))
-    any_busy=False
-    for sn in ('2609056','2609068','2609078','2609080'):
-        k=probe.WRIST.replace('2609080',sn)
-        vdev=info['video_links'].get(k)
-        if vdev and info['cameras'].get(vdev,{}).get('busy'):
-            any_busy=True
-            break
-    paused=False
-    if any_busy:
-        read(cl,PAUSE)
-        paused=True
+    read(cl,PAUSE)
     try:
-        if paused:
-            time.sleep(0.25)
+        time.sleep(0.25)
         yield
     finally:
-        if paused:
-            print('preview restored',read(cl,RESUME).decode().strip(),flush=True)
+        print('preview restored',read(cl,RESUME).decode().strip(),flush=True)
 
 
 def capture(cl,slot,sn,cache,stop,channels,seconds):

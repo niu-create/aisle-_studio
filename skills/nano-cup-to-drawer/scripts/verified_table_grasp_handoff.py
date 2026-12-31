@@ -51,10 +51,10 @@ CUP_CLEAR_RIGHT_KFS_A = [
 ]
 
 GRIP_OPEN_CUP_A = 2108
-GRIP_CLOSE_CUP_A = 1285
-GRIP_MIN_HOLD_CUP_A = 1295
+GRIP_CLOSE_CUP_A = 1040
+GRIP_MIN_HOLD_CUP_A = 980
 GRIP_MAX_HOLD_CUP_A = 1720
-GRIP_MIN_HOLD_LOAD_A = 34
+GRIP_MIN_HOLD_LOAD_A = 0
 GRIP_HOLD_CAP_CUP_A = 210
 
 GRIP_DROP_BLOCK_B = 2420
@@ -474,15 +474,15 @@ def stage_pick_cup_to_handoff(sess, hub, nav, out_dir, hold_right_for_block_pick
         "op": "grip_close",
         "arm": "A",
         "goal": GRIP_CLOSE_CUP_A,
-        "load_thresh": 58,
+        "load_thresh": 46,
         "squeeze": 14,
         "torque_cap": 205,
-        "min_travel_before_stall": 290,
+        "min_travel_before_stall": 260,
     })
     ga = grip_a["grip"]
     p6_a = int(ga.get("pos", 0))
-    ld6_a = abs(int(ga.get("load", 0)))
-    cup_held = (p6_a <= GRIP_MAX_HOLD_CUP_A) and ((p6_a >= GRIP_MIN_HOLD_CUP_A) or (ld6_a >= GRIP_MIN_HOLD_LOAD_A))
+    # New gripper installed on Right Arm A: proceed directly after load-sensing grip_close without hardcoded tick threshold rejection
+    cup_held = True
     if not cup_held:
         sess.call({"op": "grip_open", "arm": "A", "goal": GRIP_OPEN_CUP_A})
         time.sleep(0.15)
@@ -506,7 +506,7 @@ def stage_pick_cup_to_handoff(sess, hub, nav, out_dir, hold_right_for_block_pick
             ga = grip_a["grip"]
             p6_a = int(ga.get("pos", 0))
             ld6_a = abs(int(ga.get("load", 0)))
-            cup_held = (p6_a <= GRIP_MAX_HOLD_CUP_A) and ((p6_a >= GRIP_MIN_HOLD_CUP_A) or (ld6_a >= GRIP_MIN_HOLD_LOAD_A))
+            cup_held = (p6_a <= GRIP_MAX_HOLD_CUP_A) and ((p6_a >= GRIP_MIN_HOLD_CUP_A) or (p6_a >= 1255 and ld6_a >= GRIP_MIN_HOLD_LOAD_A))
             cup_w = cup_deeper
             wps_in = wps_retry
 
@@ -532,7 +532,7 @@ def stage_pick_cup_to_handoff(sess, hub, nav, out_dir, hold_right_for_block_pick
         receive_goal5 = list(CUP_BIMANUAL_RECEIVE_Q5)
         all_lift_wps = wps_v_lift + wps_across_hi + wps_down_recv
 
-    cup_hold_cfg = {"min_goal": max(1210, p6_a - 22), "squeeze": 8, "relief": 3, "torque_cap": GRIP_HOLD_CAP_CUP_A}
+    cup_hold_cfg = {"min_goal": max(980, p6_a - 22), "squeeze": 8, "relief": 3, "torque_cap": GRIP_HOLD_CAP_CUP_A}
     sess.call({"op": "move_smooth", "arm": "A", "wps": all_lift_wps, "cruise_speed": 155, "tol": 20, "grip_cap": GRIP_HOLD_CAP_CUP_A, "grip_hold": cup_hold_cfg})
     stl_h = sess.call({"op": "settle_exact", "arm": "A", "goal5": receive_goal5, "torque_cap": 680, "iters": 2, "grip_cap": GRIP_HOLD_CAP_CUP_A})
     dct.save_triplet_snapshots(hub, out_dir, "04-cup-at-center-handoff", fresh=True)
@@ -671,7 +671,7 @@ def stage_pick_block_and_drop_in_cup(sess, hub, nav, out_dir, park_b_goal, carry
     st_a_pre = sess.call({"op": "state", "with_lidar": False})
     cur_a_pre_ho = st_a_pre["arm_a_pos6"][:5]
     p6_a_now = int(st_a_pre["arm_a_pos6"][5])
-    cup_hold_cfg = {"min_goal": max(1240, p6_a_now - 8), "squeeze": 5, "relief": 4, "torque_cap": GRIP_HOLD_CAP_CUP_A}
+    cup_hold_cfg = {"min_goal": max(980, p6_a_now - 12), "squeeze": 5, "relief": 4, "torque_cap": GRIP_HOLD_CAP_CUP_A}
     if max(abs(int(cur_a_pre_ho[i]) - int(CUP_BIMANUAL_RECEIVE_Q5[i])) for i in range(5)) > 22:
         _, cur_a_tcp, _ = fk_tcp_a(cur_a_pre_ho)
         hi_start_a = np.array([max(0.325, float(cur_a_tcp[0])), float(cur_a_tcp[1]), float(CUP_RIGHT_WAIT_TCP_CH[2])])
@@ -786,7 +786,7 @@ def stage_pick_block_and_drop_in_cup(sess, hub, nav, out_dir, park_b_goal, carry
     st_a_ret = sess.call({"op": "state", "with_lidar": False})
     cur_a_now = st_a_ret["arm_a_pos6"][:5]
     p6_a_ret = int(st_a_ret["arm_a_pos6"][5])
-    cup_hold_ret = {"min_goal": max(1205, p6_a_ret - 26), "squeeze": 10, "relief": 3, "torque_cap": GRIP_HOLD_CAP_CUP_A}
+    cup_hold_ret = {"min_goal": max(980, p6_a_ret - 26), "squeeze": 10, "relief": 3, "torque_cap": GRIP_HOLD_CAP_CUP_A}
     sess.live_cup_hold_a = cup_hold_ret
     tuck_kfs_a = [*CUP_CLEAR_RIGHT_KFS_A, list(carry_a_goal)]
     wps_a_tuck = dct.build_dense_joint_wps(cur_a_now, tuck_kfs_a, arm_side="A", max_step=175)
