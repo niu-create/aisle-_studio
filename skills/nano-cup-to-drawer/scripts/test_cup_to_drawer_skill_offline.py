@@ -55,11 +55,27 @@ def test_1_manifest_and_assets():
 
 
 def test_2_self_contained_ik_and_limits():
+    import agent_checkpoint as agc
+    import black_block_skill as bbs
     import drawer_cup_task as dct
     import left_arm_pull_drawer_task as lpt
     import bimanual_block_cup_to_drawer_task as bmt
+    import onboard_octos_bridge as oob
+    import onboard_octos_gateway as oog
+    import remote_cup_to_drawer as rcd
+    import verified_table_grasp_handoff as vth
 
     assert dct._locate_sts_py().is_file()
+    assert callable(vth.execute_verified_table_cup_and_block_handoff)
+    assert callable(bbs.grasp_black_block)
+    assert callable(agc.run_visual_checkpoint)
+    assert callable(rcd.deploy_bundle) and oob.PORT == 50162 and oog.LISTEN_PORT == 50088
+    dct.validate_arm_waypoints([vth.CUP_BIMANUAL_RECEIVE_Q5, *vth.CUP_CLEAR_RIGHT_KFS_A], arm_side="A", max_step_ticks=900)
+    dct.validate_arm_waypoints([vth.TAUGHT_BLK_DROP_Q5_B, *vth.TAUGHT_BLK_EXIT_KFS_B], arm_side="B", max_step_ticks=900)
+    q_cup_vth, err_vth, _ = vth.solve_tcp_a([0.405, -0.105, vth.CUP_GRASP_Z_FK_M], pit_deg=-4.0)
+    assert err_vth <= 3.5
+    dct.validate_arm_waypoints([q_cup_vth], arm_side="A")
+
     # Stage 1 Left Arm B tabletop block grasp IK
     qb, err_b, _ = bmt.solve_pinch_pocket_ik_b([0.240, -0.050, bmt.Z_PINCH_GRASP_ABOVE_WOOD_RK_B], pitch_deg=-58.0)
     assert err_b <= 3.5 and qb[2] <= 2931, f"Arm B IK error/limit: {qb}, err={err_b}"

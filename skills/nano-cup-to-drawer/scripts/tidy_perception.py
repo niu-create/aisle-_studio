@@ -22,11 +22,11 @@ from pathlib import Path
 
 # The Windows project keeps its optional vision wheels out of the shared interpreter.
 # Use the adjacent project only, without searching arbitrary parent directories.
-_service = next((p for p in Path(__file__).resolve().parents if p.name == 'octos-service'), None)
-if _service is not None:
-    _vision_lib = _service.parent / 'nano_sky' / 'session' / 'vision_lib'
+for _anc in Path(__file__).resolve().parents:
+    _vision_lib = _anc / 'nano_sky' / 'session' / 'vision_lib'
     if _vision_lib.is_dir() and str(_vision_lib) not in sys.path:
         sys.path.append(str(_vision_lib))
+        break
 
 import cv2
 import numpy as np
@@ -208,25 +208,37 @@ class RouteAYoloVerifier:
 
     def __init__(self):
         self.sess = None
+        self.cv_net = None
+        self._cv_lock = threading.Lock()
         self._loaded = False
 
     def _ensure(self):
         if self._loaded:
-            return self.sess is not None
+            return (self.sess is not None) or (self.cv_net is not None)
         self._loaded = True
         onnx_path = SKILL / "references" / "yolov8n.onnx"
         if not onnx_path.is_file():
             return False
+        onnx_bytes = onnx_path.read_bytes()
         try:
             import onnxruntime as ort
             so = ort.SessionOptions()
             so.intra_op_num_threads = 4
             so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            self.sess = ort.InferenceSession(onnx_path.read_bytes(), so, providers=["CPUExecutionProvider"])
+            self.sess = ort.InferenceSession(onnx_bytes, so, providers=["CPUExecutionProvider"])
             return True
         except Exception:
             self.sess = None
-            return False
+        try:
+            self.cv_net = cv2.dnn.readNetFromONNX(str(onnx_path))
+            return True
+        except Exception:
+            try:
+                self.cv_net = cv2.dnn.readNetFromONNX(onnx_bytes)
+                return True
+            except Exception:
+                self.cv_net = None
+                return False
 
     def detect(self, rgb640, conf_th=0.13):
         if rgb640 is None or not self._ensure():
@@ -238,7 +250,14 @@ class RouteAYoloVerifier:
         pad[:nh, :nw] = cv2.resize(rgb640, (nw, nh)) if (nw, nh) != (W, H) else rgb640
         inp = (pad.transpose(2, 0, 1)[None].astype(np.float32)) / 255.0
         try:
-            out = self.sess.run(None, {"images": inp})[0][0]
+            if self.sess is not None:
+                out = self.sess.run(None, {"images": inp})[0][0]
+            elif self.cv_net is not None:
+                with self._cv_lock:
+                    self.cv_net.setInput(inp)
+                    out = self.cv_net.forward()[0]
+            else:
+                return []
         except Exception:
             return []
         boxes = out[:4, :].T.copy()

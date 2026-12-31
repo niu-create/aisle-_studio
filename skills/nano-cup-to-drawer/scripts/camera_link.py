@@ -8,35 +8,79 @@ from urllib.parse import urlsplit
 from inspect_scene import probe, read, ac
 
 PAUSE = """set -eu
-cd "$HOME/dora-stream"
-pid=$(cat stream.pid)
-case "$pid" in ''|*[!0-9]*) exit 2;; esac
-test "$pid" -gt 1
-test "$(readlink -f /proc/$pid/cwd)" = "$PWD"
-grep -zFxq "$PWD/streamer.py" /proc/$pid/cmdline
-test -x ./start.sh || test -r ./start.sh
-dev=$(readlink -f /dev/v4l/by-id/usb-JoyandAI_JYU2C-2083_JYU2C-2083-2609056-video-index0)
-fuser "$dev" 2>/dev/null | tr ' ' '\\n' | grep -Fxq "$pid"
-kill -TERM "$pid"
+rm -f /tmp/nano_paused_onboard_tricam /tmp/nano_paused_dora_stream
+if pgrep -f "[o]nboard_tricamera_server.py" >/dev/null 2>&1; then
+  touch /tmp/nano_paused_onboard_tricam
+  pkill -TERM -f "[o]nboard_tricamera_server.py" >/dev/null 2>&1 || true
+fi
+if [ -d "$HOME/dora-stream" ] && [ -f "$HOME/dora-stream/stream.pid" ]; then
+  cd "$HOME/dora-stream"
+  pid=$(cat stream.pid)
+  case "$pid" in ''|*[!0-9]*) ;; *)
+    if [ "$pid" -gt 1 ] && [ -d "/proc/$pid" ]; then
+      touch /tmp/nano_paused_dora_stream
+      kill -TERM "$pid" || true
+    fi
+  esac
+fi
+devs=""
+for sn in 2609056 2609068 2609078 2609080; do
+  p="/dev/v4l/by-id/usb-JoyandAI_JYU2C-2083_JYU2C-2083-${sn}-video-index0"
+  if [ -e "$p" ]; then
+    dev=$(readlink -f "$p")
+    devs="$devs $dev"
+    pkill -TERM -f "ffmpeg.*$dev" >/dev/null 2>&1 || true
+  fi
+done
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+  busy_any=0
+  for d in $devs; do
+    if fuser "$d" >/dev/null 2>&1; then busy_any=1; break; fi
+  done
+  if [ "$busy_any" -eq 0 ]; then break; fi
+  sleep 0.1
+done
 """
-RESUME = """cd ~/dora-stream && bash start.sh && sleep 3 && curl --noproxy '*' -fsS --max-time 4 http://127.0.0.1:8890/state.json | python3 -c "import sys,json; print(json.load(sys.stdin)['head'])" """
+RESUME = """set -e
+if [ -f /tmp/nano_paused_onboard_tricam ]; then
+  rm -f /tmp/nano_paused_onboard_tricam
+  if [ -f /home/HwHiAiUser/onboard_tricamera_server.py ]; then
+    nohup /home/HwHiAiUser/.conda/envs/gosim/bin/python -u /home/HwHiAiUser/onboard_tricamera_server.py --port 8890 >/tmp/onboard_tricam.log 2>&1 </dev/null &
+    echo "onboard_tricamera_server:8890"
+    exit 0
+  fi
+fi
+if [ -f /tmp/nano_paused_dora_stream ] && [ -d "$HOME/dora-stream" ] && [ -r "$HOME/dora-stream/start.sh" ]; then
+  rm -f /tmp/nano_paused_dora_stream
+  cd ~/dora-stream && bash start.sh && sleep 2
+  echo "dora-stream:8890"
+  exit 0
+fi
+echo "no-preview-daemon"
+"""
 
 
 @contextlib.contextmanager
 def cameras(cl):
     info=json.loads(read(cl,probe.COMMAND))
-    left=info['video_links'][probe.WRIST.replace('2609080','2609056')]
+    any_busy=False
+    for sn in ('2609056','2609068','2609078','2609080'):
+        k=probe.WRIST.replace('2609080',sn)
+        vdev=info['video_links'].get(k)
+        if vdev and info['cameras'].get(vdev,{}).get('busy'):
+            any_busy=True
+            break
     paused=False
-    if info['cameras'][left]['busy']:
+    if any_busy:
         read(cl,PAUSE)
         paused=True
     try:
         if paused:
-            time.sleep(1)
+            time.sleep(0.25)
         yield
     finally:
         if paused:
-            print('preview restored',read(cl,RESUME).decode(),flush=True)
+            print('preview restored',read(cl,RESUME).decode().strip(),flush=True)
 
 
 def capture(cl,slot,sn,cache,stop,channels,seconds):

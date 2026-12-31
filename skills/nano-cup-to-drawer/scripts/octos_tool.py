@@ -40,16 +40,23 @@ def _add_candidate_lib_paths():
             sys.path.insert(0, str(cand))
 
 
+def _is_on_robot_linux() -> bool:
+    if os.environ.get("NANO_LOCAL_EXEC", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    return os.name == "posix" and Path("/dev/serial/by-id").is_dir()
+
+
 def _ensure_runtime_deps():
-    """Ensure `cv2`, `paramiko`, `onnxruntime`, and `PIL` are importable on any newly cloned machine."""
+    """Ensure `cv2`, `onnxruntime`, `PIL`, `numpy` (and `paramiko` when remote) are importable."""
     _add_candidate_lib_paths()
     pkg_map = {
         "cv2": "opencv-python-headless",
-        "paramiko": "paramiko",
         "onnxruntime": "onnxruntime",
         "PIL": "Pillow",
         "numpy": "numpy",
     }
+    if not _is_on_robot_linux():
+        pkg_map["paramiko"] = "paramiko"
     missing = [pkg for mod, pkg in pkg_map.items() if importlib.util.find_spec(mod) is None]
     if not missing:
         return
@@ -145,6 +152,8 @@ def _run_controller(cli_args: list, args: dict, is_dry_run: bool = False):
     host, user, pw = robot_auth.resolve_robot_target(ip_override=ip_override)
 
     env = os.environ.copy()
+    if _is_on_robot_linux():
+        env["NANO_LOCAL_EXEC"] = "1"
     env["NANO_ROBOT_IP"] = host
     env["NANO_ROBOT_USER"] = user
     if pw:

@@ -843,7 +843,6 @@ class TriCameraHub:
             pass
 
     def _stop_bus2_stream(self):
-        old_name = self.active_bus2
         self._bus2_stop.set()
         if self._bus2_ch is not None:
             try:
@@ -854,19 +853,23 @@ class TriCameraHub:
         if self._bus2_thread is not None:
             self._bus2_thread.join(timeout=1.5)
             self._bus2_thread = None
-        # Ensure remote ffmpeg process on Bus 2 device has exited and freed V4L2 device
-        if old_name in CAM_SERIALS:
-            sn = CAM_SERIALS[old_name]
-            try:
-                ssh_read(
-                    self.cl,
-                    f'dev=$(readlink -f /dev/v4l/by-id/usb-JoyandAI_JYU2C-2083_JYU2C-2083-{sn}-video-index0); '
-                    f'fuser -k -TERM "$dev" >/dev/null 2>&1 || true; '
-                    f'for i in 1 2 3 4 5 6; do fuser "$dev" >/dev/null 2>&1 || break; sleep 0.08; done',
-                    timeout=5,
-                )
-            except Exception:
-                time.sleep(0.35)
+        # Ensure all Bus 2 UVC devices (both head & lwrist) have exited and freed USB Bus 2 bandwidth
+        bus2_sns = " ".join(sorted({CAM_SERIALS.get("head", "2609068"), CAM_SERIALS.get("lwrist", "2609056"), "2609068", "2609078"}))
+        try:
+            ssh_read(
+                self.cl,
+                f'pkill -f onboard_tricamera_server >/dev/null 2>&1 || true; '
+                f'for sn in {bus2_sns}; do '
+                f'  p="/dev/v4l/by-id/usb-JoyandAI_JYU2C-2083_JYU2C-2083-${{sn}}-video-index0"; '
+                f'  [ -e "$p" ] || continue; '
+                f'  dev=$(readlink -f "$p"); '
+                f'  pkill -TERM -f "[f]fmpeg.*$dev" >/dev/null 2>&1 || true; '
+                f'  for i in 1 2 3 4 5 6; do fuser "$dev" >/dev/null 2>&1 || break; sleep 0.08; done; '
+                f'done',
+                timeout=6,
+            )
+        except Exception:
+            time.sleep(0.35)
 
     def _start_bus2_stream(self, cam_name):
         if cam_name not in ("head", "lwrist"):
@@ -911,6 +914,10 @@ class TriCameraHub:
             pass
         self._cm_dora = pause_dora_stream(self.cl)
         self._cm_dora.__enter__()
+        try:
+            ssh_read(self.cl, "pkill -f onboard_tricamera_server 2>/dev/null || true; sleep 0.45", timeout=4)
+        except Exception:
+            pass
         rw_stop = threading.Event()
         self._rwrist_thread = threading.Thread(
             target=self._stream_loop,
@@ -951,7 +958,7 @@ class TriCameraHub:
             ssh_read(
                 self.cl,
                 f'dev=$(readlink -f /dev/v4l/by-id/usb-JoyandAI_JYU2C-2083_JYU2C-2083-{sn_rw}-video-index0); '
-                f'fuser -k -TERM "$dev" >/dev/null 2>&1 || true',
+                f'pkill -TERM -f "ffmpeg.*$dev" >/dev/null 2>&1 || true',
                 timeout=4,
             )
         except Exception:
@@ -1103,7 +1110,7 @@ def select_arm_bus(arm_name, b_a, b_b):
 
 def arm_enable_6(bus, caps, lims, grip_cap=380):
     temps = read_temps6(bus)
-    if max(temps) >= 48:
+    if max(temps[:5]) >= 58 or temps[5] >= 60:
         raise RuntimeError(f"Arm over-temperature: {{temps}}")
     pos0 = read_pos6(bus)
     max_clamp_jump = 0
@@ -1339,7 +1346,7 @@ try:
     g0 = [retry(b_base.r2, 10, 56), retry(b_base.r2, 11, 56)]
     a0 = read_pos6(b_arm_a)
     b0 = read_pos6(b_arm_b)
-    if volt0 < 10.5 or max(temps_a + temps_b) >= 48 or max(temps_base) >= 54:
+    if volt0 < 10.5 or max(temps_a[:5] + temps_b[:5]) >= 58 or max(temps_a[5], temps_b[5]) >= 60 or max(temps_base) >= 56:
         print("RPC:" + json.dumps({{
             "ready": False,
             "aborted": f"preflight_failed_v{{volt0}}_ta{{max(temps_a)}}_tb{{max(temps_b)}}",
@@ -1543,6 +1550,35 @@ try:
             )
             print("RPC:" + json.dumps(res), flush=True)
 
+        elif op == "settle_exact":
+            stop_wheels(b_base)
+            bus, caps, lims = select_arm_bus(cmd.get("arm"), b_arm_a, b_arm_b)
+            arm_enable_6(bus, caps, lims, grip_cap=int(cmd.get("grip_cap", 360)))
+            target5 = [int(v) for v in cmd["goal5"]]
+            tq_cap = int(cmd.get("torque_cap", 680))
+            for i in IDS:
+                retry(bus.w2, i, sts.TORQUE_LIMIT, tq_cap)
+                retry(bus.w1, i, sts.ACC, 6)
+                retry(bus.w2, i, sts.GOAL_SPEED, 110)
+            cmd_g = list(target5)
+            cur5 = [retry(bus.r2, i, sts.PRESENT_POS) for i in IDS]
+            for _ in range(int(cmd.get("iters", 3))):
+                errs = [target5[idx] - cur5[idx] for idx in range(5)]
+                if max(abs(e) for e in errs) <= 3:
+                    break
+                for idx, i in enumerate(IDS):
+                    lo_i, hi_i = lims[idx]
+                    g_next = cmd_g[idx] + int(round(0.85 * errs[idx]))
+                    cmd_g[idx] = max(lo_i + 6, min(hi_i - 6, max(target5[idx] - 34, min(target5[idx] + 34, g_next))))
+                    retry(bus.w2, i, sts.GOAL_POS, cmd_g[idx])
+                time.sleep(0.18)
+                cur5 = [retry(bus.r2, i, sts.PRESENT_POS) for i in IDS]
+            print("RPC:" + json.dumps({{"pos": read_pos6(bus), "target5": target5, "cmd_goal5": cmd_g, "err5": [target5[k] - cur5[k] for k in range(5)]}}), flush=True)
+
+        elif op == "lidar_scan":
+            l_hex = grab_lidar_once(float(cmd.get("dur", cmd.get("lidar_dur", 0.30))))
+            print("RPC:" + json.dumps({{"lidar_hex": l_hex}}), flush=True)
+
         elif op == "grip_close":
             stop_wheels(b_base)
             bus, caps, lims = select_arm_bus(cmd.get("arm"), b_arm_a, b_arm_b)
@@ -1552,13 +1588,15 @@ try:
             squeeze = int(cmd.get("squeeze", 24))
             torque_cap = int(cmd.get("torque_cap", 340))
             step_sz = int(cmd.get("step_sz", 24))
+            min_travel = int(cmd.get("min_travel_before_stall", 0))
             retry(bus.w2, 6, sts.TORQUE_LIMIT, torque_cap)
             g_cur = retry(bus.r2, 6, sts.PRESENT_POS)
+            p6_start = g_cur
             p6_prev = g_cur
             stall = 0
             p6 = g_cur
             ld6 = 0
-            for _ in range(60):
+            for step_idx in range(60):
                 if os.path.exists("/tmp/dora_stop"):
                     break
                 step = max(-step_sz, min(step_sz, g_goal - g_cur))
@@ -1569,7 +1607,9 @@ try:
                 ld6 = sts.signed(retry(bus.r2, 6, sts.PRESENT_LOAD), 10)
                 v6 = abs(p6 - p6_prev)
                 p6_prev = p6
-                if v6 <= 2 and ((abs(p6 - g_cur) >= 15 and abs(ld6) >= load_thresh) or abs(p6 - g_goal) <= 12):
+                at_goal = abs(p6 - g_goal) <= 12
+                can_load_stall = (step_idx >= 4) and (abs(p6 - p6_start) >= min_travel)
+                if v6 <= 2 and (at_goal or (can_load_stall and abs(p6 - g_cur) >= 15 and abs(ld6) >= load_thresh)):
                     stall += 1
                 else:
                     stall = 0
@@ -1611,6 +1651,16 @@ try:
                 continue
             ld6 = sts.signed(retry(bus.r2, 6, sts.PRESENT_LOAD), 10)
             print("RPC:" + json.dumps({{"pos": read_pos6(bus), "grip": {{"opened": abs(p6 - g_open) <= 48, "pos": p6, "load": ld6}}}}), flush=True)
+
+        elif op == "cool_hold":
+            stop_wheels(b_base)
+            bus, _, _ = select_arm_bus(cmd.get("arm"), b_arm_a, b_arm_b)
+            cap = max(140, min(320, int(cmd.get("torque_cap", 210))))
+            pos6 = read_pos6(bus)
+            for idx, sid in enumerate((1, 2, 3, 4, 5)):
+                retry(bus.w2, sid, sts.GOAL_POS, int(pos6[idx]))
+                retry(bus.w2, sid, sts.TORQUE_LIMIT, cap)
+            print("RPC:" + json.dumps({{"cool_hold": True, "torque_cap": cap, "pos": pos6}}), flush=True)
 
         elif op == "release_arm":
             stop_wheels(b_base)

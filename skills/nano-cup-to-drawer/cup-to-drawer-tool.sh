@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [ $# -lt 1 ]; then
-  exit 2
+  set -- "nano_cup_to_drawer_status"
 fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/scripts/octos_tool.py"
 
+if [ -d "/dev/serial/by-id" ]; then
+  export NANO_LOCAL_EXEC=1
+fi
+export PYTHONDONTWRITEBYTECODE=1
+
 if [ -n "${NANO_SKILL_PYTHON:-}" ] && [ -x "$NANO_SKILL_PYTHON" ]; then
   exec "$NANO_SKILL_PYTHON" -B "$SCRIPT" "$1"
 fi
-for cand in "$HERE/.venv/bin/python" "$HERE/../.venv/bin/python" "$HERE/../../.venv/bin/python"; do
+for cand in \
+  "/home/HwHiAiUser/.conda/envs/gosim/bin/python" \
+  "$HERE/.venv/bin/python" \
+  "$HERE/../.venv/bin/python" \
+  "$HERE/../../.venv/bin/python"; do
   if [ -x "$cand" ]; then
     exec "$cand" -B "$SCRIPT" "$1"
   fi

@@ -42,6 +42,7 @@ Mission Pipeline (TidyBot Decoupled Omni-Base + Progressive Multi-Camera Closed-
 import argparse
 import json
 import math
+import os
 import pathlib
 import sys
 import time
@@ -55,6 +56,7 @@ if str(THIS_DIR) not in sys.path:
 
 import five_item_perception as fp  # noqa: E402
 import cv2  # noqa: E402
+import agent_checkpoint as agc  # noqa: E402
 import analytical_ik as aik  # noqa: E402
 import drawer_cup_task as dct  # noqa: E402
 import left_arm_pull_drawer_task as lpt  # noqa: E402
@@ -62,6 +64,7 @@ import multi_cam_locator as mcl  # noqa: E402
 import probe  # noqa: E402
 import rkin  # noqa: E402
 import table_block_to_cup_task as tbc  # noqa: E402
+import verified_table_grasp_handoff as vth  # noqa: E402
 
 SESSION_ROOT = THIS_DIR.parent / "output" / "session"
 
@@ -136,14 +139,14 @@ GRIP_PRECLOSE_CUP_AIR_A = 1435   # Air pre-close (~7.4 cm > 6.2 cm cup base) cle
 GRIP_CLOSE_CUP_WAIST_A = 1140
 GRIP_RELEASE_CUP_IN_DRAWER_A = 1965
 GRIP_REST_CLOSED_A = 975
-MIN_HELD_CUP_WAIST_J6_A = 1240  # Empty closed = 1140..1165 (`153257`: 1144); true bottom-base cup hold = 1275..1365 (`134828`: 1287, `150242`: 1334)!
-MAX_HELD_CUP_WAIST_J6_A = 1405  # Reject wide-open false stall (>1405, e.g. `1542` linkage friction before reaching cup wall)!
+MIN_HELD_CUP_WAIST_J6_A = 1240  # Empty closed = 1140..1165 (`153257`: 1144); true bottom-base/waist cup hold = 1275..1680!
+MAX_HELD_CUP_WAIST_J6_A = 1680  # Covers both bottom-base (`1275..1365`) and lower-middle waist (`1315..1650`) cup holds!
 
 CUP_GRIP_HOLD_A = {
-    "min_goal": 1230,
-    "squeeze": 4,
-    "relief": 4,
-    "torque_cap": 185,
+    "min_goal": 1205,
+    "squeeze": 9,
+    "relief": 3,
+    "torque_cap": 210,
 }
 
 # True stationary-base & stationary-table Head-camera 3D ray -> `native rkin` rigid jaw-pocket calibration
@@ -227,10 +230,10 @@ RIGHT_CUP_RK_R_WINDOW = (0.262, 0.296)
 RIGHT_CUP_RK_TARGET_XY = (0.262, 0.068)
 
 # Foam-elevated 2-layer left drawer cabinet geometry (`113638` + `drawer_cup_task` verified in native `rkin.Arm('A')`)
-CABINET_DOCK_HANDLE_X_M = lpt.SWEET_SPOT_HANDLE_X_M  # 0.4055 m (~9.5 cm safe bumper clearance!)
-CABINET_DOCK_HANDLE_Y_M = 0.1500
-OPEN_DRAWER_SAFE_OVER_Z_CH_A = 0.336   # +2.8 cm higher entry over 0.255 m foam-elevated drawer front wall!
-OPEN_DRAWER_PLACE_Z_CH_A = 0.218       # +3.0 cm higher release inside drawer cavity while cup body sits safely inside 0.255 m walls!
+CABINET_DOCK_HANDLE_X_M = lpt.SWEET_SPOT_HANDLE_X_M  # 0.3800 m
+CABINET_DOCK_HANDLE_Y_M = lpt.SWEET_SPOT_HANDLE_Y_M  # 0.1740 m -> places handle middle straight ahead of Left Arm B shoulder (`J1_B ~ 2042`)!
+OPEN_DRAWER_SAFE_OVER_Z_CH_A = 0.352   # High over `0.255 m` open drawer wall after `0.378 m` above-roof J1 swing!
+OPEN_DRAWER_PLACE_Z_CH_A = 0.232       # Live-verified `111818` centered release (`0.352 -> 0.312 -> 0.278 -> 0.232 m`): clears front wall & seats cup dead-upright!
 
 
 # ---------------------------------------------------------------------------
@@ -253,8 +256,10 @@ def solve_arm_pose_ik(arm_side, goal_xyz_arm, pitch_deg=-60.0, j5_ticks=None, se
 
     goal = np.asarray(goal_xyz_arm, dtype=float)
     r_xy = math.hypot(float(goal[0]), float(goal[1]))
-    # True 3D spherical workspace clamp so low-Z targets (`z ~ -0.166 m`) smoothly stay inside reachable radius (~0.290 m)
-    r_max_z = min(0.320, math.sqrt(max(0.036, 0.334 * 0.334 - float(goal[2]) * float(goal[2]))))
+    # Pitch-aware 3D spherical workspace clamp: preserves `0.335 m` at steep `-70 deg` tabletop pitch while
+    # unlocking full `0.379 m` horizontal arm extension (`+6.0 cm` deeper reach!) at `-7.5..0 deg` open-drawer placement!
+    r_arm_span = 0.312 + 0.068 * max(0.0, math.cos(math.radians(float(pitch_deg))))
+    r_max_z = min(r_arm_span - 0.004, math.sqrt(max(0.036, r_arm_span * r_arm_span - float(goal[2]) * float(goal[2]))))
     if r_xy > r_max_z:
         sc = r_max_z / r_xy
         goal = np.array([goal[0] * sc, goal[1] * sc, goal[2]], dtype=float)
@@ -2583,7 +2588,7 @@ def stage_bimanual_place_block_into_cup(sess, hub, nav_state, out_dir, back_clea
 # 7. Stage 4: A* Path Planning & Visual-LiDAR Docking to Left Drawer Cabinet (`再导航到左侧的柜子里`)
 # ---------------------------------------------------------------------------
 OMNI_ROTATE_SLIP_GAIN = 1.34
-MIN_CABINET_BUMPER_CLEARANCE_M = 0.082
+MIN_CABINET_BUMPER_CLEARANCE_M = 0.064
 
 
 class FastBimanualDrawerSession(dct.BimanualDrawerSession):
@@ -2738,17 +2743,19 @@ def _fast_omni_glide(
 
     if abs(float(dx_m)) >= 0.032 and abs(float(dy_m)) >= 0.032:
         logs = []
-        logs.extend(
-            _fast_omni_glide(
-                sess, nav_state, dx_m=0.0, dy_m=dy_m,
-                speed_mps=min(0.115, float(speed_mps)), holding_cup_a=holding_cup_a,
-            )
-        )
+        # CRITICAL: Always execute FORWARD (`dx_m`) FIRST before lateral (`dy_m`) so after turning +90 deg left from the
+        # wooden table (leaving the wooden table on our RIGHT `-Y`), the robot advances clear of the table before moving right!
         logs.extend(
             _fast_omni_glide(
                 sess, nav_state, dx_m=dx_m, dy_m=0.0,
                 speed_mps=speed_mps, min_clearance_m=min_clearance_m,
                 known_clearance_m=known_clearance_m, holding_cup_a=holding_cup_a,
+            )
+        )
+        logs.extend(
+            _fast_omni_glide(
+                sess, nav_state, dx_m=0.0, dy_m=dy_m,
+                speed_mps=min(0.115, float(speed_mps)), holding_cup_a=holding_cup_a,
             )
         )
         return logs
@@ -2923,6 +2930,12 @@ def stage_navigate_and_dock_left_cabinet(sess, hub, nav_state, out_dir):
     st0 = sess.call({"op": "state", "with_lidar": True, "lidar_dur": 0.22})
     cur_a_carry = [int(v) for v in (st0.get("arm_a_pos6") or CUP_WITH_BLOCK_CARRY_A)[:5]]
     cur_b_carry = [int(v) for v in (st0.get("arm_b_pos6") or PARK_WATCH_B)[:5]]
+    if int(cur_b_carry[1]) > 1320:
+        fold_b0 = lpt.build_arm_b_fold_wps(cur_b_carry, PARK_WATCH_B)
+        mv_fb0 = sess.call({"op": "move_smooth", "arm": "B", "wps": fold_b0, "cruise_speed": 120, "tol": 20, "grip_cap": 300})
+        cur_b_carry = [int(v) for v in mv_fb0["pos"][:5]]
+        sess.call({"op": "grip_close", "arm": "B", "goal": lpt.GRIP_REST_CLOSED_B, "load_thresh": 100, "squeeze": 5, "torque_cap": 260})
+        sess.call({"op": "release_arm", "arm": "B"})
     g_a0 = int((st0.get("arm_a_pos6") or [0] * 6)[5])
     holding_cup_a = MIN_HELD_CUP_WAIST_J6_A <= g_a0 <= MAX_HELD_CUP_WAIST_J6_A
     if not hasattr(sess, "live_cup_hold_a") and holding_cup_a:
@@ -2979,7 +2992,7 @@ def stage_navigate_and_dock_left_cabinet(sess, hub, nav_state, out_dir):
         #    NEVER run blind wide-corridor wall RANSAC here (`five_item_sort_task.py` principle: visual cabinet lock FIRST!).
         rg_pre = sess.call({"op": "set_gimbal", "pan": 1955, "tilt": 2295, "speed": 390, "release": False})
         gim = rg_pre["gimbal"]
-        turn_deg_cmd = 108.0 if is_fast_live else 90.0
+        turn_deg_cmd = 90.5 if is_fast_live else 90.0
         drv_turn = _fast_omni_glide(sess, nav_state, dyaw_deg=turn_deg_cmd, holding_cup_a=holding_cup_a)
         dock_log.append({"phase": "fast_left_90_turn", "cmd_deg": turn_deg_cmd, "drive": drv_turn})
 
@@ -2999,7 +3012,7 @@ def stage_navigate_and_dock_left_cabinet(sess, hub, nav_state, out_dir):
             return False
         return True
 
-    for nav_it in range(7):
+    for nav_it in range(5):
         # Active 3D Head-gimbal tracking (`five_item_sort_task.py` lines 2184-2191): keep tracked cabinet handles centered in FOV!
         if cab_w is not None:
             hx_pred, hy_pred = [float(v) for v in nav_state.world_to_chassis_xy(cab_w)]
@@ -3070,31 +3083,38 @@ def stage_navigate_and_dock_left_cabinet(sess, hub, nav_state, out_dir):
         if cab_det.get("visible") and cab_det.get("two_handles_confirmed") and cab_det.get("lower_handle") and cab_det.get("upper_handle"):
             dv_handles_px = round(abs(float(cab_det["lower_handle"]["uv"][1]) - float(cab_det["upper_handle"]["uv"][1])), 1)
 
-        # Close-range protruding-cabinet parallel squaring (`five_item_sort_task.py` lines 2220-2266):
-        # ONLY align yaw when visually locked onto the cabinet at close range (`hx <= 0.64 m, |hy - 0.15| <= 0.20 m`)!
+        # Close-range protruding-cabinet parallel squaring (only when `hx <= 0.48 m` so far-range ray clipping at `0.82 m` never triggers a bogus spin!):
         cab_surf_yaw = None
-        if not cabinet_squared and cab_det.get("visible") and hx <= 0.64 and abs(hy - CABINET_DOCK_HANDLE_Y_M) <= 0.20:
+        if (not cabinet_squared) and cab_det.get("visible") and hx <= 0.48 and abs(hy - CABINET_DOCK_HANDLE_Y_M) <= 0.22:
             pts_f = _filter_held_cup_lidar_pts(dct.parse_lidar_chassis_points(st_i.get("lidar_hex", "")), holding_cup_a)
             surf_c = dct.measure_lidar_front_surfaces(pts_f)
             if surf_c.get("yaw_source") == "left_cabinet" and surf_c.get("surface_yaw_deg") is not None:
                 cab_surf_yaw = float(surf_c["surface_yaw_deg"])
             else:
-                narrow_pts = pts_f[(pts_f[:, 0] >= 0.27) & (pts_f[:, 0] <= 0.74) & (pts_f[:, 1] >= -0.04) & (pts_f[:, 1] <= 0.34)] if len(pts_f) > 0 else pts_f
+                narrow_pts = pts_f[(pts_f[:, 0] >= 0.24) & (pts_f[:, 0] <= 0.76) & (pts_f[:, 1] >= -0.16) & (pts_f[:, 1] <= 0.36)] if len(pts_f) > 0 else pts_f
                 est_y, _ = _estimate_cabinet_front_yaw_deg(narrow_pts)
                 cab_surf_yaw = est_y
-            cabinet_squared = True
-            if cab_surf_yaw is not None and 3.5 < abs(float(cab_surf_yaw)) <= 22.0:
-                yaw_gain = (OMNI_ROTATE_SLIP_GAIN * 0.85) if is_fast_live else 0.85
-                cmd_sq = max(-24.0, min(24.0, -float(cab_surf_yaw) * yaw_gain))
-                drv_sq = _fast_omni_glide(sess, nav_state, dyaw_deg=cmd_sq, holding_cup_a=holding_cup_a)
-                dock_log.append({
-                    "phase": "close_cabinet_parallel_square",
-                    "iter": nav_it,
-                    "cab_yaw_deg": round(float(cab_surf_yaw), 2),
-                    "cmd_deg": round(cmd_sq, 2),
-                    "drive": drv_sq,
-                })
-                continue
+            vis_cab_yaw = lpt.estimate_visual_cabinet_yaw_deg(snap_i.get("head_rgb"), gim[0], gim[1])
+            if vis_cab_yaw is not None and abs(float(vis_cab_yaw)) >= 2.0:
+                cab_surf_yaw = float(vis_cab_yaw) * 1.42
+            elif cab_surf_yaw is not None and vis_cab_yaw is not None:
+                cab_surf_yaw = 0.40 * float(cab_surf_yaw) + 0.60 * (float(vis_cab_yaw) * 1.42)
+
+            if cab_surf_yaw is not None:
+                cabinet_squared = True
+                if 2.6 < abs(float(cab_surf_yaw)) <= 34.0:
+                    yaw_gain = (OMNI_ROTATE_SLIP_GAIN * 0.90) if is_fast_live else 0.90
+                    cmd_sq = max(-34.0, min(34.0, -float(cab_surf_yaw) * yaw_gain))
+                    drv_sq = _fast_omni_glide(sess, nav_state, dyaw_deg=cmd_sq, holding_cup_a=holding_cup_a)
+                    dock_log.append({
+                        "phase": "close_cabinet_parallel_square",
+                        "iter": nav_it,
+                        "cab_yaw_deg": round(float(cab_surf_yaw), 2),
+                        "vis_cab_yaw_deg": vis_cab_yaw,
+                        "cmd_deg": round(cmd_sq, 2),
+                        "drive": drv_sq,
+                    })
+                    continue
 
         dock_log.append({
             "iter": nav_it,
@@ -3115,43 +3135,44 @@ def stage_navigate_and_dock_left_cabinet(sess, hub, nav_state, out_dir):
             or (handle_w_px is not None and handle_w_px >= 42)
         )
         can_advance = max(0.0, lid_clear - MIN_CABINET_BUMPER_CLEARANCE_M)
-        if cab_det.get("visible") and (abs(ex) <= 0.018 or (ex > 0 and can_advance <= 0.008)) and abs(ey) <= 0.020 and scale_close_ok:
+        if cab_det.get("visible") and (abs(ex) <= 0.018 or (ex > 0 and can_advance <= 0.010)) and abs(ey) <= 0.024 and scale_close_ok:
             arrived = True
             break
 
         if hx > 0.54 and ex > 0.065:
-            # COARSE PURE-DY THEN PURE-DX CONTINUOUS GLIDE at 0.130 m/s straight toward 0.4055 m (ZERO pauses, ZERO yaw drift!)
-            dx_glide = min(0.66, ex * 0.90, max(0.0, can_advance - 0.015))
-            dy_glide = max(-0.45, min(0.45, ey * 0.94)) if abs(ey) > 0.018 else 0.0
+            # COARSE PURE-DX FIRST CONTINUOUS GLIDE straight toward cabinet:
+            # Suppress rightward (`ey < 0`) shift while still far (`hx > 0.54 m`, alongside wooden table on right!)
+            dx_glide = min(0.66, ex * 0.94, max(0.0, can_advance - 0.012))
+            dy_glide = max(0.0, min(0.45, ey * 0.96)) if (ey > 0.022) else 0.0
             _fast_omni_glide(
                 sess,
                 nav_state,
                 dx_m=dx_glide,
                 dy_m=dy_glide,
-                speed_mps=0.130,
+                speed_mps=0.145,
                 min_clearance_m=MIN_CABINET_BUMPER_CLEARANCE_M,
                 known_clearance_m=lid_clear,
                 holding_cup_a=holding_cup_a,
             )
         else:
-            # FINE TERMINAL PURE-AXIS ADJUSTMENT (`pure-dy` then `pure-dx` at `0.060 m/s`)
-            dy_fine = max(-0.22, min(0.22, ey * 0.92)) if abs(ey) > 0.015 else 0.0
-            dx_want = ex * 0.90 if abs(ex) > 0.014 else (0.028 if (cab_det.get("visible") and not scale_close_ok) else 0.0)
+            # FINE TERMINAL PURE-AXIS ADJUSTMENT (`pure-dx` FIRST to clear table on right, then `pure-dy`!)
+            dy_fine = max(-0.22, min(0.22, ey * 1.00)) if abs(ey) > 0.018 else 0.0
+            dx_want = ex * 0.98 if abs(ex) > 0.016 else (0.028 if (cab_det.get("visible") and not scale_close_ok) else 0.0)
             dx_fine = max(-0.08, min(0.24, dx_want, can_advance)) if dx_want >= 0.0 else max(-0.08, dx_want)
             moved_any = False
-            if abs(dy_fine) >= 0.012:
-                _fast_omni_glide(sess, nav_state, dy_m=dy_fine, speed_mps=0.062, holding_cup_a=holding_cup_a)
-                moved_any = True
-            if abs(dx_fine) >= 0.011:
+            if abs(dx_fine) >= 0.012:
                 _fast_omni_glide(
                     sess,
                     nav_state,
                     dx_m=dx_fine,
-                    speed_mps=0.060,
+                    speed_mps=0.082,
                     min_clearance_m=MIN_CABINET_BUMPER_CLEARANCE_M,
                     known_clearance_m=lid_clear,
                     holding_cup_a=holding_cup_a,
                 )
+                moved_any = True
+            if abs(dy_fine) >= 0.014:
+                _fast_omni_glide(sess, nav_state, dy_m=dy_fine, speed_mps=0.082, holding_cup_a=holding_cup_a)
                 moved_any = True
             if not moved_any:
                 arrived = bool(cab_det.get("visible"))
@@ -3186,16 +3207,45 @@ def stage_navigate_and_dock_left_cabinet(sess, hub, nav_state, out_dir):
 def stage_open_drawer_and_place_cup(sess, hub, nav_state, out_dir, close_after=True):
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 5A) Reuse 100% hardware-verified `left_arm_pull_drawer_task.execute_left_arm_clamp_and_pull_drawer` (`113638`)!
-    pull_res = lpt.execute_left_arm_clamp_and_pull_drawer(
-        sess,
-        hub,
-        out_dir,
-        drawer_choice="upper",
-        pull_stroke_m=lpt.DEFAULT_PULL_STROKE_M,
-        keep_holding=False,
-        allow_right_arm_aux=False,
-    )
+    # Ensure Right Arm A starts tucked on the right (`CUP_WITH_BLOCK_CARRY_A`) via high above-roof arc if resuming mid-Stage-5
+    st_pre5 = sess.call({"op": "state", "with_lidar": False})
+    cur_a_pre5 = st_pre5["arm_a_pos6"]
+    if int(cur_a_pre5[0]) < 1760 and 1150 <= int(cur_a_pre5[5]) <= 1720:
+        hold_pre5 = getattr(sess, "live_cup_hold_a", None) or {"min_goal": max(1205, int(cur_a_pre5[5]) - 22), "squeeze": 10, "relief": 3, "torque_cap": 210}
+        sess.live_cup_hold_a = hold_pre5
+        move_arm_checked(
+            sess, "A",
+            [[int(cur_a_pre5[0]), 1187, 2776, 2124, J5_A_HORIZONTAL_JAWS], [1886, 1187, 2776, 2124, J5_A_HORIZONTAL_JAWS], CUP_WITH_BLOCK_CARRY_A],
+            cruise_speed=85, tol=18, grip_cap=215, grip_hold=hold_pre5, max_step=115,
+        )
+
+    # 5A) Persistent closed-loop drawer pull: NEVER proceed to Stage 5B cup placement unless the drawer is
+    #     genuinely pulled open (`pulled_holding_j6 >= MIN_CLAMPED_J6_B` AND `visual_open_verified == True`)!
+    pull_res = None
+    retry_y_biases = (0.000, +0.010, -0.010, +0.020)
+    for pull_try, dy_retry_bias in enumerate(retry_y_biases):
+        try:
+            pull_res = lpt.execute_left_arm_clamp_and_pull_drawer(
+                sess,
+                hub,
+                out_dir,
+                drawer_choice="upper",
+                pull_stroke_m=lpt.DEFAULT_PULL_STROKE_M,
+                keep_holding=False,
+                allow_right_arm_aux=True,
+                extra_y_bias_m=dy_retry_bias,
+            )
+        except Exception as exc_pull:
+            pull_res = {"success": False, "visual_open_verified": False, "pulled_holding_j6": 0, "error": str(exc_pull)}
+        held_end_ok = int(pull_res.get("pulled_holding_j6", 0)) >= lpt.MIN_CLAMPED_J6_B
+        vis_open_ok = bool(pull_res.get("visual_open_verified", False))
+        if held_end_ok and vis_open_ok:
+            break
+        backed_undo = float(pull_res.get("total_base_backed_up_m", 0.0))
+        if backed_undo >= 0.015 and pull_try < len(retry_y_biases) - 1:
+            tbc.drive_and_track(sess, nav_state, dx_m=min(0.14, backed_undo / 0.95), dy_m=0.0, speed_mps=0.036)
+    if not (int((pull_res or {}).get("pulled_holding_j6", 0)) >= lpt.MIN_CLAMPED_J6_B and bool((pull_res or {}).get("visual_open_verified", False))):
+        raise RuntimeError(f"Upper drawer not verified open after {len(retry_y_biases)} full pull cycles (aborted Stage 5B cup placement): {pull_res}")
 
     hub.use_wrist("head")
     st_open = sess.call({"op": "state", "with_lidar": True, "lidar_dur": 0.25})
@@ -3207,92 +3257,251 @@ def stage_open_drawer_and_place_cup(sess, hub, nav_state, out_dir, close_after=T
         drawer_choice="upper", arm_b_pos5=st_open["arm_b_pos6"][:5],
     )
     if loc_open.get("found"):
-        xh_cal_o, yh_open, _ = [float(v) for v in loc_open["xyz_handle_chassis_m"]]
-        xh_open = max(xh_cal_o, float(loc_open.get("x_z_plane_m") or xh_cal_o))
+        _, yh_open, _ = [float(v) for v in loc_open["xyz_handle_chassis_m"]]
+        xz_open = float(loc_open.get("x_z_plane_m") or loc_open["xyz_handle_chassis_m"][0])
     else:
-        xh_open, yh_open = 0.345, 0.146
+        xz_open, yh_open = 0.365, 0.146
 
-    x_cav_pre = xh_open + 0.068
-    y_cav_pre = yh_open
-
-    target_x_cav = 0.328
-    target_y_cav = -0.052
-    dx_side = max(-0.08, min(0.085, (x_cav_pre - target_x_cav) / 0.95))
-    dy_side = max(0.06, min(0.26, (y_cav_pre - target_y_cav) / 0.90))
-    side_drive = tbc.drive_and_track(sess, nav_state, dx_m=dx_side, dy_m=dy_side, speed_mps=0.034)
-    odom_s = side_drive.get("odom") or [dx_side, dy_side, 0.0]
-    xh_pred = xh_open - float(odom_s[0]) * 0.96
-    yh_pred = yh_open - float(odom_s[1]) * 0.90
-
-    gp_p, gt_p = tbc.aim_gimbal_at_chassis_xyz([xh_pred, yh_pred, fp.FOAM_CABINET_UPPER_HANDLE_Z_M])
-    rg_p = sess.call({"op": "set_gimbal", "pan": gp_p, "tilt": gt_p, "speed": 340, "release": False})
-    gp_p, gt_p = rg_p["gimbal"]
-    time.sleep(0.12)
-    snap_side = hub.snapshot(fresh=True, max_wait=1.1)
-    if snap_side.get("head_jpg"):
-        (out_dir / "05b-after-sidestep-for-right-arm-head.jpg").write_bytes(snap_side["head_jpg"])
-
-    loc_post = lpt.localize_target_drawer_handle_3d(
-        snap_side.get("head_rgb"), None, gp_p, gt_p, None, drawer_choice="upper"
+    # Lift Right Arm A vertically IN PLACE on the right ABOVE the `0.345 m` cabinet roof (`Z_cup = 0.378 m`) BEFORE
+    # driving the omni-base forward/left, so `sidestep_drive` can safely advance `+8.5..+14 cm` without ever touching the roof!
+    cup_hold_5 = getattr(sess, "live_cup_hold_a", CUP_GRIP_HOLD_A)
+    q_lift_right_above_roof = [1886, 1187, 2776, 2124, J5_A_HORIZONTAL_JAWS]
+    move_arm_checked(
+        sess, "A", [q_lift_right_above_roof],
+        cruise_speed=125, tol=18, grip_cap=215, grip_hold=cup_hold_5, max_step=140,
     )
-    if loc_post.get("found") and math.hypot(
-        max(float(loc_post["xyz_handle_chassis_m"][0]), float(loc_post.get("x_z_plane_m") or 0.0)) - xh_pred,
-        float(loc_post["xyz_handle_chassis_m"][1]) - yh_pred,
-    ) <= 0.080:
-        xh_cal_p, yh_p, _ = [float(v) for v in loc_post["xyz_handle_chassis_m"]]
-        xh_p = max(xh_cal_p, float(loc_post.get("x_z_plane_m") or xh_cal_p))
-        x_cav = max(0.342, min(0.382, xh_p + 0.068))
-        y_cav = max(-0.090, min(0.030, yh_p))
-    else:
-        x_cav = max(0.342, min(0.382, xh_pred + 0.068))
-        y_cav = max(-0.090, min(0.030, yh_pred))
 
-    # 5B.3) Higher-Clearance Upright Arc (`Z_ch = 0.336 m >> 0.255 m` drawer wall) -> Deeper Forward Lower (`Z_ch = 0.218 m`)!
-    q_high_std, _, _ = solve_arm_pose_ik_chassis(
-        "A", [0.308, min(-0.025, y_cav - 0.015), OPEN_DRAWER_SAFE_OVER_Z_CH_A], pitch_deg=-5.0, j5_ticks=J5_A_HORIZONTAL_JAWS
-    )
+    # Close-in & slightly further-left omni-base stationing (`target_xz_open = 0.275 m, target_yh_open = -0.028 m`):
+    # Aligns the open drawer directly ahead of Right Arm A so `J1_A ~ 1620..1665` rotates ~20 deg LESS to the left
+    # and extends straight forward + higher over the front drawer wall right into the center of the open cavity!
+    target_xz_open = 0.275
+    target_yh_open = -0.028
+    odom_s = [0.0, 0.0, 0.0]
+    side_drive = {}
+    xz_use, yh_use = xz_open, yh_open
+    loc_post = loc_open
+    snap_side = snap_open
+    gp_p, gt_p = gp_o, gt_o
+    for side_it in range(2):
+        err_sx = xz_use - target_xz_open
+        err_sy = yh_use - target_yh_open
+        if side_it > 0 and abs(err_sx) <= 0.020 and abs(err_sy) <= 0.024:
+            break
+        dx_side = max(-0.045, min(0.145, err_sx / 0.95)) if abs(err_sx) > 0.012 else 0.0
+        dy_side = max(-0.080, min(0.270, err_sy / 0.78)) if abs(err_sy) > 0.014 else 0.0
+        if abs(dx_side) < 0.010 and abs(dy_side) < 0.012:
+            break
+        drv_s = dict(tbc.drive_and_track(sess, nav_state, dx_m=dx_side, dy_m=dy_side, speed_mps=0.062))
+        od_now = list(drv_s.get("odom") or [dx_side, dy_side, 0.0])
+        odom_s[0] += float(od_now[0])
+        odom_s[1] += float(od_now[1])
+        odom_s[2] += float(od_now[2])
+        side_drive = drv_s
+        xz_pred = xz_use - float(od_now[0]) * 0.95
+        yh_pred = yh_use - float(od_now[1]) * 0.78
+
+        gp_p, gt_p = tbc.aim_gimbal_at_chassis_xyz([max(0.24, xz_pred), yh_pred, fp.FOAM_CABINET_UPPER_HANDLE_Z_M])
+        rg_p = sess.call({"op": "set_gimbal", "pan": gp_p, "tilt": gt_p, "speed": 340, "release": False})
+        gp_p, gt_p = rg_p["gimbal"]
+        time.sleep(0.10)
+        snap_side = hub.snapshot(fresh=True, max_wait=1.0)
+        if snap_side.get("head_jpg"):
+            (out_dir / "05b-after-sidestep-for-right-arm-head.jpg").write_bytes(snap_side["head_jpg"])
+
+        loc_post = lpt.localize_target_drawer_handle_3d(
+            snap_side.get("head_rgb"), None, gp_p, gt_p, None, drawer_choice="upper"
+        )
+        if loc_post.get("found"):
+            xz_cand = float(loc_post.get("x_z_plane_m") or loc_post["xyz_handle_chassis_m"][0])
+            yh_cand = float(loc_post["xyz_handle_chassis_m"][1])
+            if math.hypot(xz_cand - xz_pred, yh_cand - yh_pred) <= 0.105:
+                xz_use, yh_use = xz_cand, yh_cand
+            else:
+                xz_use, yh_use = xz_pred, yh_pred
+        else:
+            xz_use, yh_use = xz_pred, yh_pred
+
+    side_drive["odom"] = [round(v, 4) for v in odom_s]
+
+    # Less-left, higher (`Z = 0.246 m, pitch = -2.5 deg`), and deeper (`+5.6 cm` jaw -> `+8.8 cm` true cup pocket past handle!)
+    # placement pose (`+9.0 cm` deeper than `v2_cup` video, dead-center inside the `14.6 cm` open drawer cavity!):
+    x_cav = max(0.312, min(0.388, xz_use + 0.056))
+    y_cav = max(-0.095, min(0.025, yh_use - 0.024))
+
+    # 5B.3) Rotate `J1_A` less far left above roof height, reach out high (`0.352 m`) over the drawer cavity, then lower to `0.246 m`!
+    z_place_use = OPEN_DRAWER_PLACE_Z_CH_A
     q_over_cav, _, _ = solve_arm_pose_ik_chassis(
-        "A", [x_cav, y_cav, OPEN_DRAWER_SAFE_OVER_Z_CH_A], pitch_deg=-5.0, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_high_std
+        "A", [x_cav, y_cav, OPEN_DRAWER_SAFE_OVER_Z_CH_A], pitch_deg=0.0, j5_ticks=J5_A_HORIZONTAL_JAWS
+    )
+    q_turn_above_roof = [int(q_over_cav[0]), 1187, 2776, 2124, J5_A_HORIZONTAL_JAWS]
+    q_mid1_cav, _, _ = solve_arm_pose_ik_chassis(
+        "A", [x_cav, y_cav, 0.312], pitch_deg=-1.5, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_over_cav
     )
     q_mid_cav, _, _ = solve_arm_pose_ik_chassis(
-        "A", [x_cav, y_cav, 0.266], pitch_deg=-7.0, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_over_cav
+        "A", [x_cav, y_cav, 0.278], pitch_deg=-2.0, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_mid1_cav
     )
     q_in_drawer, err_in, pit_in = solve_arm_pose_ik_chassis(
-        "A", [x_cav, y_cav, OPEN_DRAWER_PLACE_Z_CH_A], pitch_deg=-8.5, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_mid_cav
+        "A", [x_cav, y_cav, z_place_use], pitch_deg=-2.5, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_mid_cav
     )
 
-    cup_hold_5 = getattr(sess, "live_cup_hold_a", CUP_GRIP_HOLD_A)
-    move_arm_checked(sess, "A", [q_high_std, q_over_cav], cruise_speed=85, tol=16, grip_cap=190, grip_hold=cup_hold_5, max_step=120)
+    move_arm_checked(
+        sess, "A", [q_turn_above_roof, q_over_cav],
+        cruise_speed=135, tol=18, grip_cap=215, grip_hold=cup_hold_5, max_step=155,
+    )
+
     mv_place = move_arm_checked(
-        sess, "A", [q_mid_cav, q_in_drawer],
-        cruise_speed=58, tol=15, grip_cap=190, grip_hold=cup_hold_5,
+        sess, "A", [q_mid1_cav, q_mid_cav, q_in_drawer],
+        cruise_speed=58, tol=15, grip_cap=215, grip_hold=cup_hold_5,
         contact_guard=True, thresh=235, max_step=80,
     )
-    time.sleep(0.22)
+    time.sleep(0.16)
 
-    snap_in = hub.snapshot(fresh=True, max_wait=1.1)
+    snap_in = hub.snapshot(fresh=True, max_wait=1.0)
     if snap_in.get("head_jpg"):
         (out_dir / "05c-cup-inside-drawer-before-release-head.jpg").write_bytes(snap_in["head_jpg"])
+
+    # Pre-Trigger Final-Moment Visual & 3D-Depth Checkpoint (`5_cup_in_drawer_prerelease`):
+    # Compares true `rkin.Arm('A')` cup pocket `p_fk_ch[0]` directly against unwarped `xz_use` (`x_z_plane_m`, target `+6.5..+9.0 cm`!),
+    # and in `Head` the brown drawer handle must sit unobstructed near `v ~ 320..380 px` WELL BELOW Right Arm A's white wrist!
+    place_agent_rounds = []
+    if agc.is_checkpoint_enabled("5_cup_in_drawer_prerelease"):
+        arm_a_chk = aik.get_arm_a()
+
+        def _draw_head_drawer_depth_guide(p_im):
+            try:
+                R_h = mcl._head_rot_matrix(gp_p, gt_p)
+                oc_h = mcl.HEAD_CAM_POS_CHASSIS
+                pts_fw = []
+                for yy in (-0.08, 0.0, 0.08):
+                    vc = R_h @ (np.array([xz_use, yh_use + yy, 0.232]) - oc_h)
+                    if vc[2] > 0.10:
+                        pts_fw.append((int(round(0.5 * (mcl.HEAD_CX + mcl.HEAD_FX * vc[0] / vc[2]))), int(round(0.5 * (mcl.HEAD_CY + mcl.HEAD_FX * vc[1] / vc[2])))))
+                if len(pts_fw) >= 2:
+                    cv2.line(p_im, pts_fw[0], pts_fw[-1], (40, 235, 255), 1, cv2.LINE_AA)
+                vc_c = R_h @ (np.array([xz_use + 0.077, yh_use, 0.232]) - oc_h)
+                if vc_c[2] > 0.10:
+                    uc = int(round(0.5 * (mcl.HEAD_CX + mcl.HEAD_FX * vc_c[0] / vc_c[2])))
+                    vc2 = int(round(0.5 * (mcl.HEAD_CY + mcl.HEAD_FX * vc_c[1] / vc_c[2])))
+                    cv2.drawMarker(p_im, (uc, vc2), (40, 245, 80), cv2.MARKER_CROSS, 14, 1)
+                # Top-down 2D metric radar mini-map (top-right 96x86 px): GREEN=open drawer cavity, CYAN=front lip, MAGENTA=7.2cm cup!
+                cur_a_m = (mv_place.get("pos") or q_in_drawer)[:5]
+                pfk_m, _ = arm_a_chk.fk({str(i): int(cur_a_m[i - 1]) for i in range(1, 6)})
+                cp_m = mcl.A_IN_CHASSIS + pfk_m
+                ox, oy = 220, 22
+                p_im[oy:oy + 78, ox:ox + 96] = (p_im[oy:oy + 78, ox:ox + 96] // 3)
+                # Map world X (up: xz_use-0.05..xz_use+0.17) and world Y (left: yh_use+0.12..yh_use-0.12) at 340 px/m
+                def _w2r(wx, wy):
+                    rx = int(round(ox + 48 - (float(wy) - float(yh_use)) * 320.0))
+                    ry = int(round(oy + 64 - (float(wx) - float(xz_use)) * 320.0))
+                    return max(ox + 2, min(ox + 94, rx)), max(oy + 2, min(oy + 76, ry))
+                x0r, y0r = _w2r(xz_use + 0.145, yh_use + 0.095)
+                x1r, y1r = _w2r(xz_use, yh_use - 0.095)
+                cv2.rectangle(p_im, (x0r, y0r), (x1r, y1r), (50, 220, 80), 1)
+                cv2.line(p_im, (x0r, y1r), (x1r, y1r), (40, 240, 255), 2)
+                cxr, cyr = _w2r(cp_m[0], cp_m[1])
+                cv2.circle(p_im, (cxr, cyr), 11, (255, 70, 235), 2)
+            except Exception:
+                pass
+
+        def _panels_place():
+            sn = hub.snapshot(fresh=True, min_advance=1, max_wait=0.35, include_both_wrists=False)
+            return [
+                (sn.get("head_rgb") if sn.get("head_rgb") is not None else snap_in.get("head_rgb"), "Head(Cyan=FrontLip,Grn=Center)", _draw_head_drawer_depth_guide),
+                (sn.get("rwrist_rgb") if sn.get("rwrist_rgb") is not None else snap_in.get("rwrist_rgb"), "RWrist(CupInDrawer)", None),
+            ]
+
+        def _state_place():
+            cur_a_now = (mv_place.get("pos") or q_in_drawer)[:5]
+            pfk_now, _ = arm_a_chk.fk({str(i): int(cur_a_now[i - 1]) for i in range(1, 6)})
+            cup_pkt_now = mcl.A_IN_CHASSIS + pfk_now
+            depth_cm = (float(cup_pkt_now[0]) - float(xz_use)) * 100.0
+            return {
+                "open_handle_x_z_plane_m": round(float(xz_use), 4),
+                "open_handle_y_m": round(float(yh_use), 4),
+                "jaw_goal_xyz_m": [round(float(x_cav), 4), round(float(y_cav), 4), round(float(z_place_use), 4)],
+                "true_cup_pocket_xyz_m": [round(float(v), 4) for v in cup_pkt_now],
+                "cup_past_front_handle_cm": round(depth_cm, 2),
+                "inside_cavity_geometry_ok": bool(5.8 <= depth_cm <= 10.8),
+            }
+
+        def _apply_place(dx_ag, dy_ag, dz_ag):
+            nonlocal x_cav, y_cav, z_place_use, xz_use, q_over_cav, q_mid1_cav, q_mid_cav, q_in_drawer, err_in, pit_in, mv_place
+            q_mid1_prev = list(q_mid1_cav)
+            want_x = float(x_cav) + dx_ag
+            if want_x > 0.376:
+                move_arm_checked(sess, "A", [q_mid1_prev, q_over_cav], cruise_speed=85, tol=16, grip_cap=215, grip_hold=cup_hold_5, max_step=110)
+                dx_b_add = min(0.10, (want_x - 0.330) / 0.95)
+                drv_add = tbc.drive_and_track(sess, nav_state, dx_m=dx_b_add, dy_m=0.0, speed_mps=0.048)
+                od_add = (drv_add.get("odom") or [dx_b_add, 0.0, 0.0])[0]
+                odom_s[0] += float(od_add)
+                side_drive["odom"] = [round(v, 4) for v in odom_s]
+                xz_use -= float(od_add) * 0.95
+                want_x -= float(od_add) * 0.95
+            x_cav = max(0.285, min(0.390, want_x))
+            y_cav = max(-0.115, min(0.065, float(y_cav) + dy_ag))
+            z_place_use = max(0.205, min(0.285, float(z_place_use) + dz_ag))
+            q_over_cav, _, _ = solve_arm_pose_ik_chassis(
+                "A", [x_cav, y_cav, OPEN_DRAWER_SAFE_OVER_Z_CH_A], pitch_deg=0.0, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_over_cav
+            )
+            q_mid1_cav, _, _ = solve_arm_pose_ik_chassis(
+                "A", [x_cav, y_cav, max(z_place_use + 0.058, 0.312)], pitch_deg=-1.5, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_over_cav
+            )
+            q_mid_cav, _, _ = solve_arm_pose_ik_chassis(
+                "A", [x_cav, y_cav, max(z_place_use + 0.028, 0.278)], pitch_deg=-2.0, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_mid1_cav
+            )
+            q_in_drawer, err_in, pit_in = solve_arm_pose_ik_chassis(
+                "A", [x_cav, y_cav, z_place_use], pitch_deg=-2.5, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_mid_cav
+            )
+            if math.hypot(dx_ag, dy_ag) >= 0.008:
+                mv_place = move_arm_checked(
+                    sess, "A", [q_mid1_prev, q_mid1_cav, q_mid_cav, q_in_drawer],
+                    cruise_speed=72, tol=15, grip_cap=215, grip_hold=cup_hold_5,
+                    contact_guard=True, thresh=235, max_step=95,
+                )
+            else:
+                mv_place = move_arm_checked(
+                    sess, "A", [q_in_drawer],
+                    cruise_speed=62, tol=14, grip_cap=215, grip_hold=cup_hold_5,
+                    contact_guard=True, thresh=235, max_step=80,
+                )
+            sn_after = hub.snapshot(fresh=True, max_wait=0.6)
+            if sn_after.get("head_jpg"):
+                (out_dir / "05c-cup-inside-drawer-before-release-head.jpg").write_bytes(sn_after["head_jpg"])
+            return _state_place()
+
+        def _auto_place():
+            if mv_place.get("contact_stopped"):
+                return {"auto_pass": False}
+            st_p = _state_place()
+            d_cm = float(st_p.get("cup_past_front_handle_cm", 0.0))
+            cp_y = float((st_p.get("true_cup_pocket_xyz_m") or [0.0, 9.9, 0.0])[1])
+            if 6.4 <= d_cm <= 10.6 and abs(cp_y - float(yh_use)) <= 0.045:
+                return {"auto_pass": True, "reason": f"cup_centered_in_open_drawer(past_front_cm={d_cm:.2f})"}
+            return {"auto_pass": False}
+
+        place_agent_rounds = agc.run_visual_checkpoint(
+            sess, out_dir, "5_cup_in_drawer_prerelease", "A", _panels_place, _state_place, _apply_place, auto_pass_fn=_auto_place
+        )
 
     rel_cup = sess.call({"op": "grip_open", "arm": "A", "goal": GRIP_RELEASE_CUP_IN_DRAWER_A})
     time.sleep(0.35)
 
-    # Retract open fingers `-3.5 cm` straight back radially BEFORE lifting `+10.5 cm` vertically so open jaws NEVER tip the cup!
+    # Retract open fingers `-3.8 cm` straight back & `+2.4 cm` up BEFORE lifting clear so open jaws NEVER tip the placed cup!
     q_ret_back, _, _ = solve_arm_pose_ik_chassis(
-        "A", [max(0.292, x_cav - 0.035), y_cav - 0.012, OPEN_DRAWER_PLACE_Z_CH_A + 0.016],
-        pitch_deg=-9.0, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_in_drawer,
+        "A", [max(0.292, x_cav - 0.038), y_cav - 0.014, z_place_use + 0.024],
+        pitch_deg=-4.5, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_in_drawer,
     )
     q_lift_clear, _, _ = solve_arm_pose_ik_chassis(
-        "A", [max(0.292, x_cav - 0.035), y_cav - 0.018, OPEN_DRAWER_SAFE_OVER_Z_CH_A + 0.004],
+        "A", [max(0.292, x_cav - 0.038), y_cav - 0.018, OPEN_DRAWER_SAFE_OVER_Z_CH_A + 0.006],
         pitch_deg=-6.0, j5_ticks=J5_A_HORIZONTAL_JAWS, seed_pos5=q_ret_back,
     )
-    move_arm_checked(sess, "A", [q_ret_back, q_lift_clear], cruise_speed=78, tol=18, grip_cap=280, max_step=105)
-    move_arm_checked(sess, "A", [CUP_HIGH_BRIDGE_A[0], PARK_HOME_A], cruise_speed=105, tol=20, grip_cap=270, max_step=145)
+    move_arm_checked(sess, "A", [q_ret_back, q_lift_clear], cruise_speed=115, tol=18, grip_cap=280, max_step=135)
+    move_arm_checked(sess, "A", [CUP_HIGH_BRIDGE_A[0], PARK_HOME_A], cruise_speed=175, tol=22, grip_cap=270, max_step=195)
     sess.call({"op": "grip_close", "arm": "A", "goal": GRIP_REST_CLOSED_A, "load_thresh": 50, "squeeze": 6, "torque_cap": 250})
 
     close_res = None
     if close_after:
-        tbc.drive_and_track(sess, nav_state, dx_m=-float(odom_s[0]), dy_m=-float(odom_s[1]), speed_mps=0.034)
+        tbc.drive_and_track(sess, nav_state, dx_m=-float(odom_s[0]), dy_m=-float(odom_s[1]), speed_mps=0.062)
         close_res = lpt.execute_left_arm_push_close_drawer(
             sess,
             hub,
@@ -3309,6 +3518,8 @@ def stage_open_drawer_and_place_cup(sess, hub, nav_state, out_dir, close_after=T
         "sidestep_drive": side_drive,
         "post_sidestep_handle": loc_post,
         "target_drawer_cavity_xy_m": [round(x_cav, 4), round(y_cav, 4)],
+        "target_drawer_cavity_xyz_m": [round(x_cav, 4), round(y_cav, 4), round(z_place_use, 4)],
+        "agent_assist_rounds": place_agent_rounds,
         "place_q5_a": mv_place.get("pos"),
         "place_ik_err_mm": err_in,
         "place_pitch_deg": pit_in,
@@ -3449,6 +3660,7 @@ def run_offline_self_test():
 
 
 def run_live(mode="run", clear_stop=False, close_drawer_after=True):
+    agc.reset_checkpoint_seq()
     SESSION_ROOT.mkdir(parents=True, exist_ok=True)
     out_dir = SESSION_ROOT / time.strftime(f"bimanual-block-cup-drawer-{mode}-%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -3465,36 +3677,71 @@ def run_live(mode="run", clear_stop=False, close_drawer_after=True):
             dct.ssh_read(cl_cam, "rm -f /tmp/dora_stop", timeout=6)
         dct.check_robot_idle(cl_cam)
         nav_state = tbc.WorldNavState()
-        with dct.TriCameraHub(cl_cam, seconds=720) as hub:
+        cam_sec = 1400 if (os.environ.get("NANO_FULL_AGENT_ASSIST") or os.environ.get("NANO_AGENT_ASSIST")) else 720
+        with dct.TriCameraHub(cl_cam, seconds=cam_sec) as hub:
             sess = FastBimanualDrawerSession(cl_ctrl, log_path=out_dir / "rpc_trace.jsonl")
             report = {"mode": mode, "out_dir": str(out_dir), "init": sess.init_info}
             keep_holding_a = False
             keep_holding_b = False
             try:
                 if mode == "run":
-                    report["stage1_left_pick_block"] = stage_left_arm_pick_table_block(sess, hub, nav_state, out_dir)
-                    report["stage2_right_pick_cup"] = stage_right_arm_pick_table_cup(
-                        sess, hub, nav_state, out_dir, cup_hint=report["stage1_left_pick_block"].get("initial_cup_hint")
+                    t_run0 = time.monotonic()
+                    t_st = time.monotonic()
+                    tbl_res = vth.execute_verified_table_cup_and_block_handoff(
+                        sess,
+                        hub,
+                        nav_state,
+                        out_dir,
+                        park_b_goal=PARK_WATCH_B,
+                        carry_a_goal=CUP_WITH_BLOCK_CARRY_A,
                     )
+                    dt_tbl = round(time.monotonic() - t_st, 1)
+                    print(f"STAGE_SPEED_HINT:桌面抓杯+抓黑块入杯+退离桌面完成 | 阶段耗时={dt_tbl}s | 累计={round(time.monotonic()-t_run0,1)}s", flush=True)
+                    report["stage1_right_pick_cup"] = tbl_res["stage1_cup"]
+                    report["stage2_left_block_into_cup"] = tbl_res["stage2_block_into_cup"]
+                    report["stage3_table_escape"] = tbl_res["table_escape"]
                     keep_holding_a = True
-                    report["stage3_bimanual_handover"] = stage_bimanual_place_block_into_cup(sess, hub, nav_state, out_dir)
+                    t_st = time.monotonic()
                     report["stage4_nav_dock_cabinet"] = stage_navigate_and_dock_left_cabinet(sess, hub, nav_state, out_dir)
+                    dt_nav = round(time.monotonic() - t_st, 1)
+                    print(f"STAGE_SPEED_HINT:左转导航+车身平行摆正停靠完成 | 阶段耗时={dt_nav}s | 累计={round(time.monotonic()-t_run0,1)}s", flush=True)
+                    t_st = time.monotonic()
                     report["stage5_open_and_place_cup"] = stage_open_drawer_and_place_cup(
                         sess, hub, nav_state, out_dir, close_after=close_drawer_after
                     )
+                    dt_drw = round(time.monotonic() - t_st, 1)
+                    tot_s = round(time.monotonic() - t_run0, 1)
+                    print(f"STAGE_SPEED_HINT:拉抽屉+放杯+推回抽屉收臂全部完成 | 阶段耗时={dt_drw}s | 全流程总耗时={tot_s}s", flush=True)
+                    report["stage_timings_s"] = {"table_cup_block_s": dt_tbl, "nav_dock_square_s": dt_nav, "drawer_open_place_close_s": dt_drw, "total_s": tot_s}
                     keep_holding_a = False
                 elif mode == "step-table-and-handover":
-                    report["stage1_left_pick_block"] = stage_left_arm_pick_table_block(sess, hub, nav_state, out_dir)
-                    report["stage2_right_pick_cup"] = stage_right_arm_pick_table_cup(
-                        sess, hub, nav_state, out_dir, cup_hint=report["stage1_left_pick_block"].get("initial_cup_hint")
+                    tbl_res = vth.execute_verified_table_cup_and_block_handoff(
+                        sess,
+                        hub,
+                        nav_state,
+                        out_dir,
+                        park_b_goal=PARK_WATCH_B,
+                        carry_a_goal=CUP_WITH_BLOCK_CARRY_A,
                     )
-                    report["stage3_bimanual_handover"] = stage_bimanual_place_block_into_cup(sess, hub, nav_state, out_dir)
+                    report["stage1_right_pick_cup"] = tbl_res["stage1_cup"]
+                    report["stage2_left_block_into_cup"] = tbl_res["stage2_block_into_cup"]
+                    report["stage3_table_escape"] = tbl_res["table_escape"]
                     keep_holding_a = True
                 elif mode == "step-left-pick-block":
                     report["stage1_left_pick_block"] = stage_left_arm_pick_table_block(sess, hub, nav_state, out_dir)
                     keep_holding_b = True
                 elif mode == "step-nav-open-place":
                     keep_holding_a = True
+                    st_s4 = sess.call({"op": "state", "with_lidar": False})
+                    cur_a_s4 = st_s4["arm_a_pos6"]
+                    if int(cur_a_s4[0]) < 1760 and 1150 <= int(cur_a_s4[5]) <= 1720:
+                        hold_s4 = {"min_goal": max(1205, int(cur_a_s4[5]) - 22), "squeeze": 10, "relief": 3, "torque_cap": 210}
+                        sess.live_cup_hold_a = hold_s4
+                        move_arm_checked(
+                            sess, "A",
+                            [[int(cur_a_s4[0]), 1187, 2776, 2124, J5_A_HORIZONTAL_JAWS], [1886, 1187, 2776, 2124, J5_A_HORIZONTAL_JAWS], CUP_WITH_BLOCK_CARRY_A],
+                            cruise_speed=85, tol=18, grip_cap=215, grip_hold=hold_s4, max_step=115,
+                        )
                     report["stage4_nav_dock_cabinet"] = stage_navigate_and_dock_left_cabinet(sess, hub, nav_state, out_dir)
                     report["stage5_open_and_place_cup"] = stage_open_drawer_and_place_cup(
                         sess, hub, nav_state, out_dir, close_after=close_drawer_after
@@ -3562,15 +3809,25 @@ def main():
     ap.add_argument("--self-test", action="store_true", help="Run offline end-to-end self-test on live snapshots")
     ap.add_argument("--area-clear-confirmed", action="store_true", help="Confirm physical workspace is clear for motion")
     ap.add_argument("--clear-stop", action="store_true", help="Clear /tmp/dora_stop before starting")
+    ap.add_argument("--agent-assist", action="store_true", help="Pause at drawer handle standoff for multimodal Agent verification")
+    ap.add_argument("--full-agent-assist", action="store_true", help="Pause at all 5 physical stages for full multimodal Agent supervision")
     ap.add_argument("--close-drawer-after", dest="close_drawer_after", action="store_true", default=True, help="Push drawer closed after placing cup (default: True)")
     ap.add_argument("--no-close-drawer-after", dest="close_drawer_after", action="store_false", help="Leave drawer open after placing cup")
     args = ap.parse_args()
+
+    if args.full_agent_assist:
+        os.environ["NANO_FULL_AGENT_ASSIST"] = "1"
+    if args.agent_assist:
+        os.environ["NANO_AGENT_ASSIST"] = "1"
 
     if args.self_test:
         run_offline_self_test()
         return
 
     if args.mode == "status":
+        if args.clear_stop:
+            with probe.pinned_connection() as cl_clr:
+                dct.ssh_read(cl_clr, "rm -f /tmp/dora_stop", timeout=6)
         cmd_status()
         return
 
