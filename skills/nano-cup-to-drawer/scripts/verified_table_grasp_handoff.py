@@ -61,7 +61,7 @@ GRIP_DROP_BLOCK_B = 2420
 J5_B_UPRIGHT_NEUTRAL = 2056
 BLOCK_CLEARANCE_ABOVE_TABLE_M = 0.016
 
-EMP_CROSS_ARM_DELTA_AB_M = np.array([0.1600, -0.0795, -0.0070], dtype=float)
+EMP_CROSS_ARM_DELTA_AB_M = np.array([0.1690, -0.0665, -0.0070], dtype=float)
 BLK_FREEFALL_ABOVE_RIM_M = 0.163
 BLK_FREEFALL_PITCH_B_DEG = -38.0
 SKY_HIGH_LIFT_J234_B = (1380, 2160, 3030)
@@ -580,7 +580,7 @@ def _solve_freefall_drop_over_rim_b(arm_a_q5, dz_above_rim_m=BLK_FREEFALL_ABOVE_
     cup_open_fk_b = tcp_a_live + EMP_CROSS_ARM_DELTA_AB_M
     b_xy = mcl.B_IN_CHASSIS[:2]
     v_fk = cup_open_fk_b[:2] - b_xy
-    r_fk_cup = max(0.285, min(0.408, float(np.linalg.norm(v_fk))))
+    r_fk_cup = max(0.285, min(0.418, float(np.linalg.norm(v_fk))))
     th_fk_cup = math.atan2(float(v_fk[1]), float(v_fk[0]))
     z_fk_drop = max(0.315, float(cup_open_fk_b[2]) + float(dz_above_rim_m))
     fk_drop = np.array([
@@ -709,51 +709,13 @@ def stage_pick_block_and_drop_in_cup(sess, hub, nav, out_dir, park_b_goal, carry
     sess.call({"op": "settle_exact", "arm": "B", "goal5": q_drop_b, "torque_cap": 680, "iters": 2, "grip_cap": 345})
 
     hub.use_wrist("lwrist")
-    cup_mouth_servo = []
+    # Note: Right Arm A is precision-settled at fixed `CUP_BIMANUAL_RECEIVE_Q5` (<1 mm repeatability).
+    # Do NOT run the open-loop white-blob `cup_mouth_servo`, which can false-lock onto Right Arm A's bright white
+    # `rwrist` camera hood (`u > 380`, as in `164114` `J1_B: 2358 -> 2391`) and pull the block into the camera hood!
+    cup_mouth_servo = [{"mode": "fixed_calibrated_center_no_hood_drift", "q_drop_b": list(q_drop_b)}]
     b_xy = mcl.B_IN_CHASSIS[:2]
-    fx_w = float(aik.RWRIST_INTR_640["fx"])
-    fy_w = float(aik.RWRIST_INTR_640["fy"])
-    y_top_des, z_cam_cup = 198.0, 0.262
     r_cur_b, th_cur_b = r_cup_b, th_cup_b
     z_safe_drop_b = float(fk_drop_b[2])
-
-    for c_it in range(2):
-        time.sleep(0.06)
-        snap_cm = hub.snapshot(fresh=True, min_advance=1, max_wait=0.8)
-        lw_im = snap_cm.get("lwrist_rgb")
-        u_cup_des = _measure_held_block_u_in_lwrist(lw_im, default_u=374.0) - 28.0
-        det_cm = _detect_cup_mouth_in_lwrist(lw_im, prefer_uv=(u_cup_des, y_top_des + 56.0))
-        if det_cm is None:
-            cup_mouth_servo.append({"iter": c_it, "det": None})
-            break
-        u_obs = float(det_cm["uv"][0])
-        y_top_obs = float(det_cm["bbox"][1])
-        du_c = u_obs - u_cup_des
-        dv_c = y_top_obs - y_top_des
-        err_c = math.hypot(du_c, dv_c)
-        rec_c = {"iter": c_it, "obs_u_ytop": [round(u_obs, 1), round(y_top_obs, 1)], "err_px": round(err_c, 1)}
-        if err_c <= 14.0:
-            cup_mouth_servo.append(rec_c)
-            break
-        d_lat = max(-0.016, min(0.016, -0.58 * (du_c / fx_w) * z_cam_cup))
-        d_rad = max(-0.010, min(0.018, -0.58 * (dv_c / fy_w) * z_cam_cup))
-        th_try = max(th_cup_b - 0.045, min(th_cup_b + 0.060, th_cur_b + d_lat / max(r_cur_b, 0.25)))
-        r_try = max(max(0.382, r_cup_b - 0.006), min(0.404, min(r_cup_b + 0.016, r_cur_b + d_rad)))
-        fk_try = np.array([b_xy[0] + r_try * math.cos(th_try), b_xy[1] + r_try * math.sin(th_try), z_safe_drop_b], dtype=float)
-        try:
-            q_try, e_try, _ = solve_tcp_b(fk_try, pit_deg=BLK_FREEFALL_PITCH_B_DEG, seed_b=q_drop_b, j5_b=J5_B_UPRIGHT_NEUTRAL)
-            if e_try <= 6.0 and int(q_try[0]) <= 2395:
-                r_cur_b, th_cur_b = r_try, th_try
-                q_drop_b = q_try
-                rec_c["new_q"] = q_drop_b
-                cup_mouth_servo.append(rec_c)
-                sess.call({"op": "move_smooth", "arm": "B", "wps": [q_drop_b], "cruise_speed": 95, "tol": 13, "grip_cap": 345})
-                sess.call({"op": "settle_exact", "arm": "B", "goal5": q_drop_b, "torque_cap": 680, "iters": 2, "grip_cap": 345})
-                continue
-        except Exception:
-            pass
-        cup_mouth_servo.append(rec_c)
-        break
 
     if agc.is_checkpoint_enabled("3_block_above_cup"):
         drop_xy_cur = [float(b_xy[0] + r_cur_b * math.cos(th_cur_b)), float(b_xy[1] + r_cur_b * math.sin(th_cur_b)), float(z_safe_drop_b)]
