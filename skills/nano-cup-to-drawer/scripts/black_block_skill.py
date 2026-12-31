@@ -602,6 +602,7 @@ def scan_head_for_black_block(
     surface_z_m=DEFAULT_WOOD_TABLE_Z_M,
     surface_type="auto",
     arm="B",
+    exclude_right_arm_hold=False,
 ):
     """Search across wide Head gimbal pans (`1955, 2090, 1825`) so arbitrary placements are always found."""
     wrist_key = "lwrist_rgb" if arm == "B" else "rwrist_rgb"
@@ -614,8 +615,12 @@ def scan_head_for_black_block(
         _, snap = dct.save_triplet_snapshots(
             hub, out_dir, tag, fresh=True, include_both_wrists=(include_both_wrists and idx == 0)
         )
+        head_img = snap.get("head_rgb")
+        if head_img is not None and exclude_right_arm_hold and int(pan_try) <= 1980:
+            head_img = head_img.copy()
+            head_img[:, 465:] = 0
         loc = localize_black_block_3d(
-            snap.get("head_rgb"),
+            head_img,
             snap.get(wrist_key),
             st["gimbal"][0],
             st["gimbal"][1],
@@ -664,6 +669,7 @@ def _grasp_black_block_left_b(
         surface_z_m=surface_z_m,
         surface_type=surface_type,
         arm="B",
+        exclude_right_arm_hold=bool(hold_other_arm_grip),
     )
     if not blk_loc.get("found"):
         raise RuntimeError(f"Black block not detected (surface_z={surface_z_m}, surface_type={surface_type}): {blk_loc}")
@@ -692,6 +698,7 @@ def _grasp_black_block_left_b(
             surface_z_m=surface_z_m,
             surface_type=surface_type,
             arm="B",
+            exclude_right_arm_hold=bool(hold_other_arm_grip),
         )
         if blk_loc2.get("found"):
             blk_loc = blk_loc2

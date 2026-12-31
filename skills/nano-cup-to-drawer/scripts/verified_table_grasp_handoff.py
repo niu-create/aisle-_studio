@@ -26,7 +26,7 @@ L_TCP_BLOCK_B_M = 0.098
 
 TABLE_Z_M = 0.142
 CUP_GRASP_Z_FK_M = 0.136
-CUP_STANDOFF_Z_FK_M = 0.168
+CUP_STANDOFF_Z_FK_M = 0.198  # +3.0 cm higher standoff (`jaw_z = 0.209 m`, +6.7 cm above 0.142 m tabletop)
 CUP_RIM_ABOVE_TCP_M = 0.083
 CUP_HANDOFF_RIM_Z_M = 0.244
 CUP_HANDOFF_HEAD_XY_PRIOR = (0.345, 0.065)
@@ -55,7 +55,7 @@ GRIP_CLOSE_CUP_A = 1040
 GRIP_MIN_HOLD_CUP_A = 980
 GRIP_MAX_HOLD_CUP_A = 1720
 GRIP_MIN_HOLD_LOAD_A = 0
-GRIP_HOLD_CAP_CUP_A = 210
+GRIP_HOLD_CAP_CUP_A = 145
 
 GRIP_DROP_BLOCK_B = 2420
 J5_B_UPRIGHT_NEUTRAL = 2056
@@ -355,13 +355,14 @@ def stage_pick_cup_to_handoff(sess, hub, nav, out_dir, hold_right_for_block_pick
     cup_w[2] = CUP_GRASP_Z_FK_M
 
     pit_cup = -3.0
+    pit_standoff = -7.0
     vec_xy = cup_w[:2] - mcl.A_IN_CHASSIS[:2]
     r_cup = max(float(np.linalg.norm(vec_xy)), 1e-9)
     u_dir = vec_xy / r_cup
-    r_standoff = max(0.275, r_cup - 0.072)
+    r_standoff = max(0.290, r_cup - 0.060)
     standoff_xy = mcl.A_IN_CHASSIS[:2] + r_standoff * u_dir
     standoff_tcp = np.array([float(standoff_xy[0]), float(standoff_xy[1]), CUP_STANDOFF_Z_FK_M])
-    q_standoff, _, _ = solve_tcp_a(standoff_tcp, pit_deg=pit_cup, j5_a=dct.J5_A_HORIZONTAL_JAWS)
+    q_standoff, _, _ = solve_tcp_a(standoff_tcp, pit_deg=pit_standoff, j5_a=dct.J5_A_HORIZONTAL_JAWS)
 
     sess.call({"op": "grip_open", "arm": "A", "goal": GRIP_OPEN_CUP_A})
     time.sleep(0.15)
@@ -409,7 +410,15 @@ def stage_pick_cup_to_handoff(sess, hub, nav, out_dir, hold_right_for_block_pick
         sess.call({"op": "settle_exact", "arm": "A", "goal5": q_standoff_trim, "torque_cap": 660, "iters": 2})
 
     cur_ast = sess.call({"op": "state", "with_lidar": False})["arm_a_pos6"][:5]
-    wps_in = interp_tcp_line(standoff_tcp, cup_w, pit_deg=pit_cup, arm_side="A", seed5=cur_ast, j5_ticks=dct.J5_A_HORIZONTAL_JAWS, l_tcp_m=L_TCP_CUP_A_M, step_m=0.020)
+    # Stay high (`Z_tcp = 0.172 m`, `jaw_z = 0.180 m`) all the way across the front table edge to 1.4 cm before the cup,
+    # then lower gently into the EXACT unchanged `cup_w` (`Z_tcp = 0.136 m`, `pit = -3.0 deg`)!
+    rel_u = cup_w[:2] - mcl.A_IN_CHASSIS[:2]
+    rel_u = rel_u / max(float(np.linalg.norm(rel_u)), 1e-9)
+    over_cup_xy = cup_w[:2] - 0.014 * rel_u
+    glide_over_tcp = np.array([float(over_cup_xy[0]), float(over_cup_xy[1]), float(CUP_GRASP_Z_FK_M + 0.036)])
+    wps_in_1 = interp_tcp_line(standoff_tcp, glide_over_tcp, pit_deg=-5.0, arm_side="A", seed5=cur_ast, j5_ticks=dct.J5_A_HORIZONTAL_JAWS, l_tcp_m=L_TCP_CUP_A_M, step_m=0.018)
+    wps_in_2 = interp_tcp_line(glide_over_tcp, cup_w, pit_deg=pit_cup, arm_side="A", seed5=wps_in_1[-1], j5_ticks=dct.J5_A_HORIZONTAL_JAWS, l_tcp_m=L_TCP_CUP_A_M, step_m=0.014)
+    wps_in = wps_in_1 + wps_in_2[1:] if len(wps_in_2) > 1 else (wps_in_1 + wps_in_2)
     sess.call({"op": "move_smooth", "arm": "A", "wps": wps_in, "cruise_speed": 120, "tol": 15, "grip_cap": 255})
     sess.call({"op": "settle_exact", "arm": "A", "goal5": wps_in[-1], "torque_cap": 680, "iters": 2})
     _, snap_cup_pre = dct.save_triplet_snapshots(hub, out_dir, "03-cup-preclose", fresh=True)
@@ -474,10 +483,10 @@ def stage_pick_cup_to_handoff(sess, hub, nav, out_dir, hold_right_for_block_pick
         "op": "grip_close",
         "arm": "A",
         "goal": GRIP_CLOSE_CUP_A,
-        "load_thresh": 46,
-        "squeeze": 14,
-        "torque_cap": 205,
-        "min_travel_before_stall": 260,
+        "load_thresh": 30,
+        "squeeze": 6,
+        "torque_cap": GRIP_HOLD_CAP_CUP_A,
+        "min_travel_before_stall": 170,
     })
     ga = grip_a["grip"]
     p6_a = int(ga.get("pos", 0))
@@ -532,7 +541,7 @@ def stage_pick_cup_to_handoff(sess, hub, nav, out_dir, hold_right_for_block_pick
         receive_goal5 = list(CUP_BIMANUAL_RECEIVE_Q5)
         all_lift_wps = wps_v_lift + wps_across_hi + wps_down_recv
 
-    cup_hold_cfg = {"min_goal": max(980, p6_a - 22), "squeeze": 8, "relief": 3, "torque_cap": GRIP_HOLD_CAP_CUP_A}
+    cup_hold_cfg = {"min_goal": max(980, p6_a - 12), "squeeze": 4, "relief": 3, "torque_cap": GRIP_HOLD_CAP_CUP_A}
     sess.call({"op": "move_smooth", "arm": "A", "wps": all_lift_wps, "cruise_speed": 155, "tol": 20, "grip_cap": GRIP_HOLD_CAP_CUP_A, "grip_hold": cup_hold_cfg})
     stl_h = sess.call({"op": "settle_exact", "arm": "A", "goal5": receive_goal5, "torque_cap": 680, "iters": 2, "grip_cap": GRIP_HOLD_CAP_CUP_A})
     dct.save_triplet_snapshots(hub, out_dir, "04-cup-at-center-handoff", fresh=True)
@@ -786,7 +795,7 @@ def stage_pick_block_and_drop_in_cup(sess, hub, nav, out_dir, park_b_goal, carry
     st_a_ret = sess.call({"op": "state", "with_lidar": False})
     cur_a_now = st_a_ret["arm_a_pos6"][:5]
     p6_a_ret = int(st_a_ret["arm_a_pos6"][5])
-    cup_hold_ret = {"min_goal": max(980, p6_a_ret - 26), "squeeze": 10, "relief": 3, "torque_cap": GRIP_HOLD_CAP_CUP_A}
+    cup_hold_ret = {"min_goal": max(980, p6_a_ret - 14), "squeeze": 5, "relief": 3, "torque_cap": GRIP_HOLD_CAP_CUP_A}
     sess.live_cup_hold_a = cup_hold_ret
     tuck_kfs_a = [*CUP_CLEAR_RIGHT_KFS_A, list(carry_a_goal)]
     wps_a_tuck = dct.build_dense_joint_wps(cur_a_now, tuck_kfs_a, arm_side="A", max_step=175)

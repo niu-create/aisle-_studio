@@ -144,9 +144,9 @@ MAX_HELD_CUP_WAIST_J6_A = 1720
 
 CUP_GRIP_HOLD_A = {
     "min_goal": 980,
-    "squeeze": 9,
+    "squeeze": 4,
     "relief": 3,
-    "torque_cap": 210,
+    "torque_cap": 145,
 }
 
 # True stationary-base & stationary-table Head-camera 3D ray -> `native rkin` rigid jaw-pocket calibration
@@ -3780,6 +3780,40 @@ def run_live(mode="run", clear_stop=False, close_drawer_after=True):
                 report["success"] = True
             finally:
                 try:
+                    if not report.get("success"):
+                        st_fin = sess.call({"op": "state", "with_lidar": False})
+                        cur_b_fin = [int(v) for v in (st_fin.get("arm_b_pos6") or [2042, 1020, 2915, 2515, 3132, 2086])]
+                        cur_a_fin = [int(v) for v in (st_fin.get("arm_a_pos6") or [1846, 1008, 3122, 2636, 2091, 980])]
+                        if cur_b_fin[1] > 1220:
+                            fold_b_fin = lpt.build_arm_b_fold_wps(cur_b_fin[:5], PARK_WATCH_B)
+                            sess.call({"op": "move_smooth", "arm": "B", "wps": fold_b_fin, "cruise_speed": 120, "tol": 20, "grip_cap": 280})
+                            sess.call({"op": "grip_close", "arm": "B", "goal": lpt.GRIP_REST_CLOSED_B, "load_thresh": 95, "squeeze": 5, "torque_cap": 250})
+                        if cur_a_fin[1] > 1220:
+                            a_has_cup = 1020 <= cur_a_fin[5] <= 1720
+                            if a_has_cup:
+                                hold_fin_a = getattr(sess, "live_cup_hold_a", None) or {
+                                    "min_goal": max(980, cur_a_fin[5] - 20),
+                                    "squeeze": 8,
+                                    "relief": 3,
+                                    "torque_cap": 200,
+                                }
+                                kfs_a_ret = [
+                                    [max(1350, min(1920, cur_a_fin[0])), 1550, 3030, 1650, 2092],
+                                    CUP_WITH_BLOCK_CARRY_A,
+                                ]
+                                wps_a_ret = dct.build_dense_joint_wps(cur_a_fin[:5], kfs_a_ret, arm_side="A", max_step=160)
+                                sess.call({"op": "move_smooth", "arm": "A", "wps": wps_a_ret, "cruise_speed": 125, "tol": 18, "grip_cap": 205, "grip_hold": hold_fin_a})
+                                sess.call({"op": "cool_hold", "arm": "A", "cap": 195})
+                                keep_holding_a = True
+                            else:
+                                kfs_a_home = [
+                                    [max(1600, min(1950, cur_a_fin[0])), 1550, 3030, 1750, 2092],
+                                    PARK_HOME_A,
+                                ]
+                                wps_a_home = dct.build_dense_joint_wps(cur_a_fin[:5], kfs_a_home, arm_side="A", max_step=170)
+                                sess.call({"op": "move_smooth", "arm": "A", "wps": wps_a_home, "cruise_speed": 130, "tol": 18, "grip_cap": 240})
+                                sess.call({"op": "grip_close", "arm": "A", "goal": GRIP_REST_CLOSED_A, "load_thresh": 85, "squeeze": 4, "torque_cap": 210})
+                                keep_holding_a = False
                     release_all = not (keep_holding_a or keep_holding_b)
                     shut = sess.call({
                         "op": "shutdown",
